@@ -1,4 +1,5 @@
 import http from '@/utils/http'
+import type { StoredFile } from '@/services/folders'
 
 export type UploadSignature = {
   upload_url: string
@@ -59,6 +60,16 @@ export type SharedFile = {
   updated_at: string
   owner: ShareUser
   shared_at: string
+}
+
+/**
+ * Moves a file into another folder.
+ * @param folder Existing folder path relative to the user's root folder; null for the root folder.
+ * Rejects with 404 when the file or the folder does not exist.
+ */
+export async function moveFile(fileId: string, folder: string | null): Promise<StoredFile> {
+  const { data } = await http.patch<{ file: StoredFile }>(`/files/${fileId}`, { folder })
+  return data.file
 }
 
 /** Short-lived signed link to view a file; works for the owner and for users the file is shared with. */

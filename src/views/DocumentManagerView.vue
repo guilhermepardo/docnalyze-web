@@ -6,8 +6,10 @@ import {
   ColumnsDirective as EColumns,
   ColumnDirective as EColumn,
   ContextMenu,
+  RowDD,
   type DataStateChangeEventArgs,
   type ITreeData,
+  type RowDragEventArgs,
   type RowExpandedEventArgs,
 } from '@syncfusion/ej2-vue-treegrid'
 import { DialogComponent as EjsDialog } from '@syncfusion/ej2-vue-popups'
@@ -19,10 +21,12 @@ import {
   type Folder,
   type FolderContents,
 } from '@/services/folders'
+import { moveFile } from '@/services/files'
 import { apiErrorMessage } from '@/utils/errors'
+import { useUploadWidget, type UploadedAsset } from '@/composables/useUploadWidget'
 
-// Turns on the TreeGrid's context menu.
-provide('treegrid', [ContextMenu])
+// Turns on the TreeGrid's context menu and row drag and drop.
+provide('treegrid', [ContextMenu, RowDD])
 
 /** One TreeGrid row: a folder or a file, linked to its parent folder row by `parentId`. */
 type DocumentRow = {
@@ -121,27 +125,44 @@ function setChildren(folderId: string, children: DocumentRow[]) {
   loadedIds.add(folderId)
 }
 
-/**
- * Insert a folder (followed by its loaded descendants) among its siblings: folders come first,
- * sorted by name, then files — the same order the API returns.
- */
-function insertFolderBlock(block: DocumentRow[]) {
-  const [folder] = block as [DocumentRow]
-  const nextSibling = rows.find(
-    (row) =>
-      row.parentId === folder.parentId &&
-      (row.kind === 'file' || row.name.localeCompare(folder.name, undefined, { sensitivity: 'base' }) > 0),
-  )
+/** A row followed by its loaded descendants. */
+function blockOf(row: DocumentRow): DocumentRow[] {
+  const descendants = descendantIds(row.id)
+  return rows.filter((candidate) => candidate === row || descendants.has(candidate.id))
+}
+
+/** Folders come first, then files, each sorted by name — the same order the API returns. */
+function sortsBefore(a: DocumentRow, b: DocumentRow): boolean {
+  if (a.kind !== b.kind) return a.kind === 'folder'
+  return a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }) < 0
+}
+
+/** Insert a row (followed by its loaded descendants) among its siblings. */
+function insertBlock(block: DocumentRow[]) {
+  const [first] = block as [DocumentRow]
+  const nextSibling = rows.find((row) => row.parentId === first.parentId && sortsBefore(first, row))
   let index: number
   if (nextSibling) {
     index = rows.indexOf(nextSibling)
-  } else if (folder.parentId === null) {
+  } else if (first.parentId === null) {
     index = rows.length
   } else {
     // After the parent's last loaded descendant.
-    index = rows.findIndex((row) => row.id === folder.parentId) + 1 + descendantIds(folder.parentId).size
+    index = rows.findIndex((row) => row.id === first.parentId) + 1 + descendantIds(first.parentId).size
   }
   rows.splice(index, 0, ...block)
+}
+
+/** Give a folder row, and its loaded subfolders, the name and path the API returned. */
+function applyFolderPath(row: FolderRow, folder: Folder) {
+  const oldPath = row.path
+  for (const descendant of blockOf(row)) {
+    if (descendant !== row && descendant.path) {
+      descendant.path = folder.path + descendant.path.slice(oldPath.length)
+    }
+  }
+  row.name = folder.name
+  row.path = folder.path
 }
 
 function bindRows() {
@@ -179,11 +200,113 @@ function onCollapsed(args: RowExpandedEventArgs) {
   expandedIds.delete((args.data as DocumentRow).id)
 }
 
+/* ---------- Drag and drop ---------- */
+
+const grid = ref<InstanceType<typeof EjsTreegrid> | null>(null)
+const moving = ref(false)
+
+/** The parts of the grid's internal row dragger used by {@link enableDragFromWholeRow}. */
+type RowDragger = { currentStateTarget?: Element; helper: (event: unknown) => unknown }
+let wholeRowDragger: RowDragger | undefined
+
+/**
+ * The grid only starts a row drag from its drag icon cell (hidden in the styles), so a press anywhere
+ * on a row is redirected to that row's cell just before the drag begins. This relies on grid
+ * internals: re-check it when upgrading Syncfusion.
+ */
+function enableDragFromWholeRow() {
+  const rowDragModule = grid.value?.ej2Instances.grid.rowDragAndDropModule as unknown as
+    | { draggable?: RowDragger }
+    | undefined
+  const dragger = rowDragModule?.draggable
+  if (!dragger || dragger === wholeRowDragger) return
+
+  wholeRowDragger = dragger
+  const startDrag = dragger.helper
+  dragger.helper = (event) => {
+    const dragCell = dragger.currentStateTarget?.closest('tr')?.querySelector('.e-rowdragdrop')
+    if (dragCell) dragger.currentStateTarget = dragCell
+    return startDrag(event)
+  }
+}
+
+function onRowDrop(args: RowDragEventArgs) {
+  // Must be set before any await: the rows are rebuilt from the API's result, never reordered by the grid.
+  args.cancel = true
+  if (moving.value || args.dropPosition === 'Invalid' || !args.target) return
+
+  const dragged = rows.find((row) => row.id === (args.data as DocumentRow[])[0]?.id)
+  const target = grid.value?.ej2Instances.getRowInfo(args.target).rowData as DocumentRow | undefined
+  if (!dragged || !target) return
+
+  // On a folder: into it. Between rows or on a file: next to that row, which is how items reach the root folder.
+  const destination =
+    args.dropPosition === 'middleSegment' && target.kind === 'folder'
+      ? findFolder(target.id)
+      : findFolder(target.parentId ?? undefined)
+  moveRow(dragged, destination ?? null)
+}
+
+async function moveRow(row: DocumentRow, destination: FolderRow | null) {
+  if (row.parentId === (destination?.id ?? null)) return
+
+  if (row.id.startsWith('upload:')) {
+    error.value = `"${row.name}" is still being processed. Try again in a moment.`
+    return
+  }
+  // Collapsed subfolders are not known to the grid's own check.
+  if (row.kind === 'folder' && destination && (destination.id === row.id || destination.path.startsWith(`${row.path}/`))) {
+    error.value = 'A folder cannot be moved into one of its own subfolders.'
+    return
+  }
+
+  moving.value = true
+  error.value = ''
+  try {
+    if (row.kind === 'folder') {
+      const movedFolder = row as FolderRow
+      const newPath = destination ? `${destination.path}/${row.name}` : row.name
+      applyFolderPath(movedFolder, await renameFolder(movedFolder.path, newPath))
+    } else {
+      await moveFile(row.id, destination?.path ?? null)
+    }
+    await showMovedRow(row, destination)
+  } catch (e) {
+    error.value = `Could not move "${row.name}": ${apiErrorMessage(e)}`
+  } finally {
+    moving.value = false
+  }
+}
+
+/** Show a moved row, with its loaded descendants, inside `destination` (null for the root folder). */
+async function showMovedRow(row: DocumentRow, destination: FolderRow | null) {
+  const block = blockOf(row)
+
+  if (destination && !loadedIds.has(destination.id)) {
+    // Never opened: load its contents (which include the moved row) so it does not show that row alone.
+    removeRows(new Set(block.map((moved) => moved.id)))
+    try {
+      setChildren(destination.id, toRows(await getFolderContents(destination.path), destination.id))
+      expandedIds.add(destination.id)
+    } catch (e) {
+      error.value = `Moved, but could not open "${destination.name}": ${apiErrorMessage(e)}`
+    }
+  } else {
+    rows = rows.filter((candidate) => !block.includes(candidate))
+    row.parentId = destination?.id ?? null
+    insertBlock(block)
+    if (destination) expandedIds.add(destination.id)
+  }
+  bindRows()
+}
+
 /* ---------- Context menu (folder rows only) ---------- */
 
-type MenuAction = 'create' | 'rename' | 'delete'
+type DialogAction = 'create' | 'rename' | 'delete'
+type MenuAction = DialogAction | 'upload'
 
 const contextMenuItems = [
+  { text: 'Upload File', target: '.e-content', id: 'upload' },
   { text: 'Create Folder', target: '.e-content', id: 'create' },
   { text: 'Rename Folder', target: '.e-content', id: 'rename' },
   { text: 'Delete Folder', target: '.e-content', id: 'delete' },
@@ -199,14 +322,76 @@ function onContextMenuOpen(args: { rowInfo?: { rowData?: object }; cancel?: bool
 }
 
 function onContextMenuClick(args: { item: { id?: string } }) {
-  if (menuFolder) openDialog(args.item.id as MenuAction, menuFolder)
+  if (!menuFolder) return
+  const action = args.item.id as MenuAction
+  if (action === 'upload') uploadInto(menuFolder)
+  else openDialog(action, menuFolder)
+}
+
+/* ---------- Upload ---------- */
+
+const uploader = useUploadWidget()
+
+/** Opens the upload widget for a folder; null uploads to the user's root folder. */
+function uploadInto(folder: FolderRow | null) {
+  error.value = ''
+  uploader.open({
+    folder: folder?.path,
+    onClose: (uploaded) => {
+      if (uploaded.length) showUploadedFiles(folder?.id ?? null, uploaded)
+    },
+  })
+}
+
+/**
+ * Reload the folder so the new files show, then expand it. Files are recorded by the API when
+ * Cloudinary's upload webhook arrives, which can lag behind the widget: those not listed yet are
+ * shown from the upload result until the folder is next loaded.
+ */
+async function showUploadedFiles(folderId: string | null, uploaded: UploadedAsset[]) {
+  const folder = folderId === null ? null : findFolder(folderId)
+  if (folder === undefined) return
+
+  let children: DocumentRow[]
+  try {
+    const contents = await getFolderContents(folder?.path)
+    const listedAssetIds = new Set(contents.items.map((item) => (item.type === 'file' ? item.asset_id : null)))
+    children = [
+      ...toRows(contents, folderId),
+      ...uploaded
+        .filter((asset) => !listedAssetIds.has(asset.asset_id))
+        .map((asset) => ({
+          id: `upload:${asset.asset_id}`,
+          parentId: folderId,
+          kind: 'file' as const,
+          name: asset.original_filename,
+          createdAt: new Date(asset.created_at),
+          isParent: false,
+        })),
+    ]
+  } catch (e) {
+    error.value = `Uploaded, but could not refresh ${folder ? `"${folder.name}"` : 'the list'}: ${apiErrorMessage(e)}`
+    return
+  }
+
+  if (folder) {
+    setChildren(folder.id, children)
+    expandedIds.add(folder.id)
+  } else {
+    // Only the root's files are replaced, so opened folders stay as they are. Root files come last.
+    rows = [
+      ...rows.filter((row) => row.parentId !== null || row.kind !== 'file'),
+      ...children.filter((row) => row.kind === 'file'),
+    ]
+  }
+  bindRows()
 }
 
 /* ---------- Create / rename / delete dialog ---------- */
 
 const dialog = ref<InstanceType<typeof EjsDialog> | null>(null)
 const nameInput = ref<HTMLInputElement | null>(null)
-const dialogAction = ref<MenuAction>('create')
+const dialogAction = ref<DialogAction>('create')
 /** Create: the parent folder (null for the root folder). Rename / delete: the folder itself. */
 const dialogFolder = ref<FolderRow | null>(null)
 const folderName = ref('')
@@ -228,7 +413,7 @@ const dialogButtons = computed(() => [
   },
 ])
 
-function openDialog(action: MenuAction, folder: FolderRow | null) {
+function openDialog(action: DialogAction, folder: FolderRow | null) {
   dialogAction.value = action
   dialogFolder.value = folder
   folderName.value = action === 'rename' && folder ? folder.name : ''
@@ -267,28 +452,19 @@ async function showCreatedFolder(folder: Folder, parent: FolderRow | null) {
       setChildren(parent.id, [folderRow(folder, parent.id)])
     }
   } else {
-    insertFolderBlock([folderRow(folder, parent?.id ?? null)])
+    insertBlock([folderRow(folder, parent?.id ?? null)])
   }
   if (parent) expandedIds.add(parent.id)
   bindRows()
 }
 
 function showRenamedFolder(row: FolderRow, folder: Folder) {
-  const oldPath = row.path
-  const descendants = descendantIds(row.id)
-  const block = rows.filter((candidate) => candidate.id === row.id || descendants.has(candidate.id))
-
-  row.name = folder.name
-  row.path = folder.path
-  for (const descendant of block) {
-    if (descendant !== row && descendant.path) {
-      descendant.path = folder.path + descendant.path.slice(oldPath.length)
-    }
-  }
+  applyFolderPath(row, folder)
 
   // Re-sort it among its siblings under the new name.
+  const block = blockOf(row)
   rows = rows.filter((candidate) => !block.includes(candidate))
-  insertFolderBlock(block)
+  insertBlock(block)
   bindRows()
 }
 
@@ -342,14 +518,28 @@ onMounted(async () => {
   <main class="document-manager">
     <div class="toolbar">
       <h1>Document Manager</h1>
-      <button type="button" class="e-btn e-primary" :disabled="loading" @click="openDialog('create', null)">
-        Create Folder
-      </button>
+      <div class="toolbar-actions">
+        <button type="button" class="e-btn e-primary" :disabled="loading" @click="openDialog('create', null)">
+          Create Folder
+        </button>
+        <button
+          type="button"
+          class="e-btn e-primary"
+          :disabled="loading || uploader.opening.value"
+          @click="uploadInto(null)"
+        >
+          Upload File
+        </button>
+      </div>
     </div>
     <p v-if="error" class="error" role="alert">{{ error }}</p>
+    <p v-if="uploader.error.value" class="error" role="alert">{{ uploader.error.value }}</p>
+    <p v-if="uploader.opening.value">Opening the uploader…</p>
     <p v-if="loading">Loading…</p>
+    <p v-if="moving">Moving…</p>
     <ejs-treegrid
-      v-else
+      v-if="!loading"
+      ref="grid"
       :data-source="dataSource"
       id-mapping="id"
       parent-id-mapping="parentId"
@@ -357,17 +547,31 @@ onMounted(async () => {
       expand-state-mapping="expanded"
       :tree-column-index="0"
       :context-menu-items="contextMenuItems"
+      :allow-row-drag-and-drop="true"
       height="100%"
       @data-state-change="onDataStateChange"
       @expanded="onExpanded"
       @collapsed="onCollapsed"
       @context-menu-open="onContextMenuOpen"
       @context-menu-click="onContextMenuClick"
+      @row-drop="onRowDrop"
+      @data-bound="enableDragFromWholeRow"
     >
       <e-columns>
-        <e-column field="name" header-text="Name" width="300"></e-column>
+        <e-column field="name" header-text="Name" width="300" template="nameTemplate"></e-column>
         <e-column field="createdAt" header-text="Created" type="dateTime" :format="dateFormat" width="160"></e-column>
       </e-columns>
+      <!-- Folders get their icon from the expander (see styles); files get a PDF icon here. -->
+      <template #nameTemplate="{ data }">
+        <span class="item-name">
+          <svg v-if="data.kind === 'file'" class="pdf-icon" viewBox="0 0 24 24" aria-hidden="true">
+            <path fill="#d93025" d="M6 2h8l6 6v12a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2z" />
+            <path fill="#f6aea9" d="M14 2v6h6z" />
+            <text x="12" y="18.5" text-anchor="middle" font-size="6.5" font-weight="700" fill="#fff" font-family="Arial, sans-serif">PDF</text>
+          </svg>
+          <span>{{ data.name }}</span>
+        </span>
+      </template>
     </ejs-treegrid>
     <p v-if="!loading && !error && dataSource.count === 0" class="empty">No folders or files yet.</p>
 
@@ -419,6 +623,11 @@ onMounted(async () => {
   margin-bottom: 1rem;
 }
 
+.toolbar-actions {
+  display: flex;
+  gap: 0.5rem;
+}
+
 .error {
   color: #c0392b;
   margin-bottom: 1rem;
@@ -426,6 +635,80 @@ onMounted(async () => {
 
 .empty {
   margin-top: 1rem;
+}
+
+/* The extra class is needed to outrank the TreeGrid's `.e-treecolumn-container span { display: inline-block }`. */
+.document-manager .item-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  vertical-align: middle;
+}
+
+/*
+ * The TreeGrid puts 20px of empty space before a row with no expander, then this icon. Folder icons
+ * start 1px into that space, so the file icon is pulled back 19px to sit in the same column;
+ * the 5px gap above lines the file name up with the folder names too.
+ */
+.pdf-icon {
+  width: 18px;
+  height: 18px;
+  flex-shrink: 0;
+  margin-left: -19px;
+}
+
+/*
+ * Folder icons in place of the expand / collapse arrows: the TreeGrid draws one arrow glyph and
+ * rotates it when expanded, so the rotation is undone and the glyph swapped for a folder shape.
+ */
+.document-manager :deep(.e-treegrid .e-treegridexpand),
+.document-manager :deep(.e-treegrid .e-treegridcollapse) {
+  transform: none;
+  width: 20px;
+  height: 18px;
+}
+
+.document-manager :deep(.e-treegrid .e-treegridexpand::before),
+.document-manager :deep(.e-treegrid .e-treegridcollapse::before) {
+  content: '';
+  display: inline-block;
+  width: 18px;
+  height: 18px;
+  background-color: #e8a317;
+  -webkit-mask: var(--folder-icon) center / contain no-repeat;
+  mask: var(--folder-icon) center / contain no-repeat;
+}
+
+/* Collapsed: closed folder. */
+.document-manager :deep(.e-treegrid .e-treegridcollapse::before) {
+  --folder-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M10 4H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-8l-2-2z'/%3E%3C/svg%3E");
+}
+
+/* Expanded: open folder. */
+.document-manager :deep(.e-treegrid .e-treegridexpand::before) {
+  --folder-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M2 6a2 2 0 0 1 2-2h6l2 2h8a2 2 0 0 1 2 2v1H6.5a2 2 0 0 0-1.9 1.4L2 18.5V6z'/%3E%3Cpath d='M5.6 11.4A2 2 0 0 1 7.5 10H22.6a1 1 0 0 1 .95 1.3l-2.6 7.3A2 2 0 0 1 19.1 20H3.4a1 1 0 0 1-.95-1.3l3.15-7.3z'/%3E%3C/svg%3E");
+}
+
+/* Rows are dragged from anywhere, so the drag column is collapsed (1px: browsers ignore a 0 width here). */
+.document-manager :deep(.e-treegrid .e-gridheader colgroup col:first-child),
+.document-manager :deep(.e-treegrid .e-gridcontent colgroup col:first-child) {
+  width: 1px !important;
+}
+
+.document-manager :deep(.e-treegrid .e-rowdragheader),
+.document-manager :deep(.e-treegrid .e-rowdragdrop) {
+  width: 1px !important;
+  padding: 0 !important;
+  border: 0 !important;
+}
+
+.document-manager :deep(.e-icon-rowdragicon) {
+  display: none;
+}
+
+.document-manager :deep(.e-treegrid .e-rowcell) {
+  cursor: move;
+  user-select: none;
 }
 
 .folder-form {
