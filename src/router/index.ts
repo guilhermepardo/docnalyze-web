@@ -35,6 +35,12 @@ const router = createRouter({
       component: () => import('../views/UploadView.vue'),
       meta: { requiresAuth: true },
     },
+    {
+      path: '/documents',
+      name: 'document-manager',
+      component: () => import('../views/DocumentManagerView.vue'),
+      meta: { requiresAuth: true },
+    },
   ],
 })
 

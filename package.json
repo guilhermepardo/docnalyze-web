@@ -15,6 +15,10 @@
     "format": "prettier --write --experimental-cli src/"
   },
   "dependencies": {
+    "@syncfusion/ej2-base": "^35.1.37",
+    "@syncfusion/ej2-material3-theme": "^35.1.43",
+    "@syncfusion/ej2-vue-popups": "^35.1.42",
+    "@syncfusion/ej2-vue-treegrid": "^35.1.37",
     "axios": "^1.21.0",
     "pinia": "^4.0.3",
     "vue": "^3.5.42",

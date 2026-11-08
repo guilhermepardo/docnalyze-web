@@ -17,6 +17,7 @@ async function signOut() {
     <nav>
       <template v-if="auth.isAuthenticated">
         <RouterLink to="/upload">Upload</RouterLink>
+        <RouterLink to="/documents">Document Manager</RouterLink>
         <a href="#" @click.prevent="signOut">Sign out</a>
       </template>
       <template v-else>

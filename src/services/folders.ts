@@ -28,11 +28,43 @@ export type StoredFile = {
   updated_at: string
 }
 
+export type FolderItem = (Folder & { type: 'folder' }) | (StoredFile & { type: 'file'; name: string })
+
 export type FolderContents = {
   /** Null for the user's root folder. */
   folder: Folder | null
-  folders: Folder[]
-  files: StoredFile[]
+  /** Direct subfolders, then files, each sorted by name. Files' `name` is their original file name. */
+  items: FolderItem[]
+}
+
+/**
+ * Creates a folder (and any missing parent folders).
+ * @param path Relative to the user's root folder; a plain name creates it in the root folder.
+ * Rejects with 409 when it already exists and 422 for an invalid name.
+ */
+export async function createFolder(path: string): Promise<Folder> {
+  const { data } = await http.post<{ folder: Folder }>('/folders', { path })
+  return data.folder
+}
+
+/** `/folders/<path>` with each path segment URL-encoded (slashes kept); `/folders` for the root folder. */
+function folderUrl(path?: string): string {
+  const segments = (path ?? '').split('/').filter(Boolean).map(encodeURIComponent)
+  return segments.length ? `/folders/${segments.join('/')}` : '/folders'
+}
+
+/**
+ * Renames or moves a folder with everything inside it; returns the folder with its new name and path.
+ * Rejects with 409 when `newPath` already exists.
+ */
+export async function renameFolder(path: string, newPath: string): Promise<Folder> {
+  const { data } = await http.patch<{ folder: Folder }>(folderUrl(path), { new_path: newPath })
+  return data.folder
+}
+
+/** Deletes an empty folder. Rejects with 409 when it still has subfolders or files. */
+export async function deleteFolder(path: string): Promise<void> {
+  await http.delete(folderUrl(path))
 }
 
 /**
@@ -40,8 +72,6 @@ export type FolderContents = {
  * @param path Folder path relative to the user's root (e.g. "invoices/2026"); omit for the root folder.
  */
 export async function getFolderContents(path?: string): Promise<FolderContents> {
-  const segments = (path ?? '').split('/').filter(Boolean).map(encodeURIComponent)
-  const url = segments.length ? `/folders/${segments.join('/')}` : '/folders'
-  const { data } = await http.get<FolderContents>(url)
+  const { data } = await http.get<FolderContents>(folderUrl(path))
   return data
 }

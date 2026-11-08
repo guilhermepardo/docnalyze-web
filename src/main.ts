@@ -2,11 +2,20 @@ import './assets/main.css'
 
 import { createApp } from 'vue'
 import { createPinia } from 'pinia'
+import { registerLicense } from '@syncfusion/ej2-base'
 
 import App from './App.vue'
 import router from './router'
 import { useAuthStore } from './stores/auth'
 import { UNAUTHORIZED_EVENT } from './utils/http'
+
+// Must run before any Syncfusion component renders.
+const syncfusionLicenseKey = import.meta.env.VITE_SYNCFUSION_LICENSE_KEY
+if (syncfusionLicenseKey) {
+  registerLicense(syncfusionLicenseKey)
+} else if (import.meta.env.DEV) {
+  console.warn('VITE_SYNCFUSION_LICENSE_KEY is not set: Syncfusion components will show a license banner.')
+}
 
 const app = createApp(App)
 
