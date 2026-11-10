@@ -21,6 +21,7 @@ import {
   type Folder,
   type FolderContents,
 } from '@/services/folders'
+import { useRouter } from 'vue-router'
 import { moveFile } from '@/services/files'
 import { apiErrorMessage } from '@/utils/errors'
 import { useUploadWidget, type UploadedAsset } from '@/composables/useUploadWidget'
@@ -300,32 +301,58 @@ async function showMovedRow(row: DocumentRow, destination: FolderRow | null) {
   bindRows()
 }
 
-/* ---------- Context menu (folder rows only) ---------- */
+/* ---------- Context menu ---------- */
 
 type DialogAction = 'create' | 'rename' | 'delete'
-type MenuAction = DialogAction | 'upload'
+type MenuAction = DialogAction | 'upload' | 'view'
 
+/** Each item shows only on rows with its `target` class (see `onRowDataBound`). */
 const contextMenuItems = [
-  { text: 'Upload File', target: '.e-content', id: 'upload' },
-  { text: 'Create Folder', target: '.e-content', id: 'create' },
-  { text: 'Rename Folder', target: '.e-content', id: 'rename' },
-  { text: 'Delete Folder', target: '.e-content', id: 'delete' },
+  { text: 'View File', target: '.file-row', id: 'view' },
+  { text: 'Upload File', target: '.folder-row', id: 'upload' },
+  { text: 'Create Folder', target: '.folder-row', id: 'create' },
+  { text: 'Rename Folder', target: '.folder-row', id: 'rename' },
+  { text: 'Delete Folder', target: '.folder-row', id: 'delete' },
 ]
 
-/** The folder row the context menu was opened on. */
-let menuFolder: FolderRow | undefined
+function onRowDataBound(args: { row?: Element; data?: object }) {
+  args.row?.classList.add((args.data as DocumentRow).kind === 'file' ? 'file-row' : 'folder-row')
+}
+
+/** The row the context menu was opened on. */
+let menuRow: DocumentRow | undefined
 
 function onContextMenuOpen(args: { rowInfo?: { rowData?: object }; cancel?: boolean }) {
-  menuFolder = findFolder((args.rowInfo?.rowData as DocumentRow | undefined)?.id)
-  // No menu for files or the empty area below the rows.
-  if (!menuFolder) args.cancel = true
+  const id = (args.rowInfo?.rowData as DocumentRow | undefined)?.id
+  menuRow = rows.find((row) => row.id === id)
+  // No menu for the empty area below the rows.
+  if (!menuRow) args.cancel = true
 }
 
 function onContextMenuClick(args: { item: { id?: string } }) {
-  if (!menuFolder) return
+  if (!menuRow) return
   const action = args.item.id as MenuAction
-  if (action === 'upload') uploadInto(menuFolder)
-  else openDialog(action, menuFolder)
+  if (action === 'view') {
+    viewFile(menuRow)
+    return
+  }
+  const folder = findFolder(menuRow.id)
+  if (!folder) return
+  if (action === 'upload') uploadInto(folder)
+  else openDialog(action, folder)
+}
+
+/* ---------- View file ---------- */
+
+const router = useRouter()
+
+/** Opens a file in the PDF viewer page. */
+function viewFile(row: DocumentRow) {
+  if (row.id.startsWith('upload:')) {
+    error.value = `"${row.name}" is still being processed. Try again in a moment.`
+    return
+  }
+  router.push({ name: 'view-file', params: { fileId: row.id }, query: { name: row.name } })
 }
 
 /* ---------- Upload ---------- */
@@ -554,6 +581,7 @@ onMounted(async () => {
       @collapsed="onCollapsed"
       @context-menu-open="onContextMenuOpen"
       @context-menu-click="onContextMenuClick"
+      @row-data-bound="onRowDataBound"
       @row-drop="onRowDrop"
       @data-bound="enableDragFromWholeRow"
     >
