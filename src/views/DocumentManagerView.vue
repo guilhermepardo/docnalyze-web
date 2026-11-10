@@ -20,7 +20,9 @@ import {
   renameFolder,
   type Folder,
   type FolderContents,
+  type LastInteraction,
 } from '@/services/folders'
+import { Internationalization } from '@syncfusion/ej2-base'
 import { useRouter } from 'vue-router'
 import { moveFile } from '@/services/files'
 import { apiErrorMessage } from '@/utils/errors'
@@ -41,6 +43,10 @@ type DocumentRow = {
   isParent: boolean
   /** Folder path relative to the user's root folder (folders only). */
   path?: string
+  /** When the item was last opened or moved (for folders: also anything inside them); null if never. */
+  lastActivityAt: Date | null
+  /** What that last interaction was, e.g. "Opened by Jane" or "Jane opened contract.pdf". */
+  lastActivity: string
   /** Read by the TreeGrid (`expand-state-mapping`) when the data is rebound. */
   expanded?: boolean
 }
@@ -53,6 +59,12 @@ const loading = ref(true)
 const error = ref('')
 
 const dateFormat = { type: 'dateTime', format: 'dd/MM/yyyy HH:mm' }
+const intl = new Internationalization()
+
+/** Same format as the Created column, for the Last activity column's template. */
+function formatDateTime(date: Date): string {
+  return intl.formatDate(date, { format: dateFormat.format })
+}
 
 /* ---------- Rows ---------- */
 
@@ -66,6 +78,27 @@ const expandedIds = new Set<string>()
 /** Folders whose contents have been fetched. */
 const loadedIds = new Set<string>()
 
+/**
+ * "Opened by Jane" / "Moved by Jane" when the interaction is about the row itself; "Jane opened
+ * contract.pdf" / "Jane moved invoices in" when it is about something inside a folder row.
+ */
+function describeActivity(aboutRow: boolean, type: LastInteraction['type'], userName: string, itemName: string): string {
+  const opened = type === 'file_accessed'
+  if (aboutRow) return `${opened ? 'Opened' : 'Moved'} by ${userName}`
+  return opened ? `${userName} opened ${itemName}` : `${userName} moved ${itemName} in`
+}
+
+type LastActivity = Pick<DocumentRow, 'lastActivityAt' | 'lastActivity'>
+
+function lastActivityOf(rowId: string, interaction: LastInteraction | null): LastActivity {
+  if (!interaction) return { lastActivityAt: null, lastActivity: '' }
+  const { type, at, user, item } = interaction
+  return {
+    lastActivityAt: new Date(at),
+    lastActivity: describeActivity(item.id === rowId, type, user.name, item.name),
+  }
+}
+
 function toRows(contents: FolderContents, parentId: string | null): DocumentRow[] {
   return contents.items.map((item) => ({
     id: item.id,
@@ -75,6 +108,7 @@ function toRows(contents: FolderContents, parentId: string | null): DocumentRow[
     createdAt: new Date(item.created_at),
     isParent: item.type === 'folder',
     path: item.type === 'folder' ? item.path : undefined,
+    ...lastActivityOf(item.id, item.last_interaction),
   }))
 }
 
@@ -87,6 +121,8 @@ function folderRow(folder: Folder, parentId: string | null): FolderRow {
     createdAt: new Date(folder.created_at),
     isParent: true,
     path: folder.path,
+    lastActivityAt: null,
+    lastActivity: '',
   }
 }
 
@@ -271,11 +307,28 @@ async function moveRow(row: DocumentRow, destination: FolderRow | null) {
     } else {
       await moveFile(row.id, destination?.path ?? null)
     }
+    if (destination) noteMove(row, destination)
     await showMovedRow(row, destination)
   } catch (e) {
     error.value = `Could not move "${row.name}": ${apiErrorMessage(e)}`
   } finally {
     moving.value = false
+  }
+}
+
+/**
+ * Mirror the activity the API records for a move into a folder, so the Last activity column is
+ * current without refetching: the moved row, the destination and every folder above it.
+ */
+function noteMove(row: DocumentRow, destination: FolderRow) {
+  const now = new Date()
+  const type = row.kind === 'file' ? 'file_moved' : 'folder_moved'
+  Object.assign(row, { lastActivityAt: now, lastActivity: describeActivity(true, type, 'you', row.name) })
+
+  let folder: FolderRow | undefined = destination
+  while (folder) {
+    Object.assign(folder, { lastActivityAt: now, lastActivity: describeActivity(false, type, 'You', row.name) })
+    folder = findFolder(folder.parentId ?? undefined)
   }
 }
 
@@ -394,6 +447,8 @@ async function showUploadedFiles(folderId: string | null, uploaded: UploadedAsse
           name: asset.original_filename,
           createdAt: new Date(asset.created_at),
           isParent: false,
+          lastActivityAt: null,
+          lastActivity: '',
         })),
     ]
   } catch (e) {
@@ -588,7 +643,15 @@ onMounted(async () => {
       <e-columns>
         <e-column field="name" header-text="Name" width="300" template="nameTemplate"></e-column>
         <e-column field="createdAt" header-text="Created" type="dateTime" :format="dateFormat" width="160"></e-column>
+        <e-column field="lastActivityAt" header-text="Last activity" type="dateTime" width="300" template="lastActivityTemplate"></e-column>
       </e-columns>
+      <template #lastActivityTemplate="{ data }">
+        <span v-if="data.lastActivityAt" class="last-activity" :title="data.lastActivity">
+          <span>{{ formatDateTime(data.lastActivityAt) }}</span>
+          <span class="last-activity-detail">{{ data.lastActivity }}</span>
+        </span>
+        <span v-else class="last-activity-detail">—</span>
+      </template>
       <!-- Folders get their icon from the expander (see styles); files get a PDF icon here. -->
       <template #nameTemplate="{ data }">
         <span class="item-name">
@@ -737,6 +800,19 @@ onMounted(async () => {
 .document-manager :deep(.e-treegrid .e-rowcell) {
   cursor: move;
   user-select: none;
+}
+
+/* One line: the date, then what happened in a muted tone, cut with an ellipsis (full text in the tooltip). */
+.last-activity {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.last-activity-detail {
+  margin-left: 0.5rem;
+  color: #6b6b6b;
 }
 
 .folder-form {

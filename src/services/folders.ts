@@ -28,7 +28,22 @@ export type StoredFile = {
   updated_at: string
 }
 
-export type FolderItem = (Folder & { type: 'folder' }) | (StoredFile & { type: 'file'; name: string })
+/**
+ * The most recent interaction with a file or folder. For a folder it is usually about something
+ * inside it (`item`), or the folder itself being moved.
+ */
+export type LastInteraction = {
+  /** `file_accessed`: a file was opened. `file_moved` / `folder_moved`: an item was moved into a folder. */
+  type: 'file_accessed' | 'file_moved' | 'folder_moved'
+  at: string
+  user: { id: string; name: string }
+  item: { type: 'file' | 'folder'; id: string; name: string }
+}
+
+/** Listed items carry their last interaction; null when nobody has interacted with them yet. */
+export type FolderItem = ((Folder & { type: 'folder' }) | (StoredFile & { type: 'file'; name: string })) & {
+  last_interaction: LastInteraction | null
+}
 
 export type FolderContents = {
   /** Null for the user's root folder. */
