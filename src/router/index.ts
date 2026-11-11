@@ -47,6 +47,18 @@ const router = createRouter({
       component: () => import('../views/ViewFileView.vue'),
       meta: { requiresAuth: true },
     },
+    {
+      path: '/documents/:fileId/spreadsheet',
+      name: 'view-spreadsheet',
+      component: () => import('../views/ViewSpreadsheetView.vue'),
+      meta: { requiresAuth: true },
+    },
+    {
+      path: '/documents/:fileId/document',
+      name: 'view-document',
+      component: () => import('../views/ViewDocumentView.vue'),
+      meta: { requiresAuth: true },
+    },
   ],
 })
 

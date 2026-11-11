@@ -8,6 +8,8 @@ export type UploadedAsset = {
   public_id: string
   secure_url: string
   original_filename: string
+  /** Missing for `raw` uploads (Word and Excel files). */
+  format?: string
   created_at: string
 }
 
@@ -26,6 +28,9 @@ declare global {
 }
 
 const SCRIPT_URL = 'https://upload-widget.cloudinary.com/latest/global/all.js'
+
+/** File extensions the widget accepts: PDF, Word and spreadsheet documents. */
+const ALLOWED_FORMATS = ['pdf', 'doc', 'docx', 'xls', 'xlsx']
 let scriptPromise: Promise<void> | null = null
 
 function loadScript(): Promise<void> {
@@ -94,6 +99,8 @@ export function useUploadWidget() {
           // Keep the original file name as the public ID. Also signed, so values come from the API.
           useFilename: signature.use_filename,
           uniqueFilename: signature.unique_filename,
+          // Checked in the browser before uploading; not part of the signature.
+          clientAllowedFormats: ALLOWED_FORMATS,
         },
         (err, result) => {
           if (err) {

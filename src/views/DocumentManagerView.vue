@@ -49,9 +49,37 @@ type DocumentRow = {
   lastActivity: string
   /** Read by the TreeGrid (`expand-state-mapping`) when the data is rebound. */
   expanded?: boolean
+  /** Files only. */
+  fileType?: FileType
 }
 
 type FolderRow = DocumentRow & { kind: 'folder'; path: string }
+
+/** Which icon a file row shows. */
+type FileType = 'pdf' | 'word' | 'excel'
+
+const FILE_TYPES: Record<string, FileType> = { pdf: 'pdf', doc: 'word', docx: 'word', xls: 'excel', xlsx: 'excel' }
+
+function extensionOf(name: string | undefined): string | undefined {
+  return name?.match(/\.([a-z0-9]+)$/i)?.[1]
+}
+
+/**
+ * Cloudinary stores PDFs as images, with a `format` and no extension in the public ID, and Word /
+ * Excel files as `raw`, with no `format` and the extension kept in the public ID. The file name
+ * is the last resort. Unknown types get the PDF icon, the only other type uploads allow.
+ */
+/** File icons: a page in the type's colour with its label. */
+const FILE_ICONS: Record<FileType, { color: string; fold: string; label: string; fontSize: number }> = {
+  pdf: { color: '#d93025', fold: '#f6aea9', label: 'PDF', fontSize: 6.5 },
+  word: { color: '#185abd', fold: '#a3bdf0', label: 'W', fontSize: 9 },
+  excel: { color: '#107c41', fold: '#9fd5b5', label: 'X', fontSize: 9 },
+}
+
+function fileTypeOf(format: string | null | undefined, publicId: string, name: string): FileType {
+  const extension = format ?? extensionOf(publicId) ?? extensionOf(name)
+  return FILE_TYPES[extension?.toLowerCase() ?? ''] ?? 'pdf'
+}
 
 /** Custom binding (`{ result, count }`) is what makes the TreeGrid ask for a folder's children on expand. */
 const dataSource = ref<{ result: DocumentRow[]; count: number }>({ result: [], count: 0 })
@@ -108,6 +136,7 @@ function toRows(contents: FolderContents, parentId: string | null): DocumentRow[
     createdAt: new Date(item.created_at),
     isParent: item.type === 'folder',
     path: item.type === 'folder' ? item.path : undefined,
+    fileType: item.type === 'file' ? fileTypeOf(item.format, item.public_id, item.name) : undefined,
     ...lastActivityOf(item.id, item.last_interaction),
   }))
 }
@@ -399,13 +428,17 @@ function onContextMenuClick(args: { item: { id?: string } }) {
 
 const router = useRouter()
 
-/** Opens a file in the PDF viewer page. */
+/** The page each file type opens in. */
+const VIEW_ROUTES: Record<FileType, string> = { pdf: 'view-file', word: 'view-document', excel: 'view-spreadsheet' }
+
+/** Opens a file in the page for its type: PDF viewer, Document Editor or Spreadsheet. */
 function viewFile(row: DocumentRow) {
   if (row.id.startsWith('upload:')) {
     error.value = `"${row.name}" is still being processed. Try again in a moment.`
     return
   }
-  router.push({ name: 'view-file', params: { fileId: row.id }, query: { name: row.name } })
+  const name = VIEW_ROUTES[row.fileType ?? 'pdf']
+  router.push({ name, params: { fileId: row.id }, query: { name: row.name } })
 }
 
 /* ---------- Upload ---------- */
@@ -446,6 +479,7 @@ async function showUploadedFiles(folderId: string | null, uploaded: UploadedAsse
           kind: 'file' as const,
           name: asset.original_filename,
           createdAt: new Date(asset.created_at),
+          fileType: fileTypeOf(asset.format, asset.public_id, asset.original_filename),
           isParent: false,
           lastActivityAt: null,
           lastActivity: '',
@@ -652,13 +686,21 @@ onMounted(async () => {
         </span>
         <span v-else class="last-activity-detail">—</span>
       </template>
-      <!-- Folders get their icon from the expander (see styles); files get a PDF icon here. -->
+      <!-- Folders get their icon from the expander (see styles); files get a PDF, Word or Excel icon here. -->
       <template #nameTemplate="{ data }">
         <span class="item-name">
-          <svg v-if="data.kind === 'file'" class="pdf-icon" viewBox="0 0 24 24" aria-hidden="true">
-            <path fill="#d93025" d="M6 2h8l6 6v12a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2z" />
-            <path fill="#f6aea9" d="M14 2v6h6z" />
-            <text x="12" y="18.5" text-anchor="middle" font-size="6.5" font-weight="700" fill="#fff" font-family="Arial, sans-serif">PDF</text>
+          <svg v-if="data.kind === 'file'" class="file-icon" viewBox="0 0 24 24" aria-hidden="true">
+            <path :fill="FILE_ICONS[data.fileType as FileType].color" d="M6 2h8l6 6v12a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2z" />
+            <path :fill="FILE_ICONS[data.fileType as FileType].fold" d="M14 2v6h6z" />
+            <text
+              x="12"
+              y="18.5"
+              text-anchor="middle"
+              :font-size="FILE_ICONS[data.fileType as FileType].fontSize"
+              font-weight="700"
+              fill="#fff"
+              font-family="Arial, sans-serif"
+            >{{ FILE_ICONS[data.fileType as FileType].label }}</text>
           </svg>
           <span>{{ data.name }}</span>
         </span>
@@ -741,7 +783,7 @@ onMounted(async () => {
  * start 1px into that space, so the file icon is pulled back 19px to sit in the same column;
  * the 5px gap above lines the file name up with the folder names too.
  */
-.pdf-icon {
+.file-icon {
   width: 18px;
   height: 18px;
   flex-shrink: 0;
