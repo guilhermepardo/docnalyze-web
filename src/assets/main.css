@@ -1,9 +1,9 @@
 @import './base.css';
+@import './buttons.css';
+@import './context-menu.css';
 
+/* Layout (sidebar for signed-in pages, centred column for guests) lives in App.vue. */
 #app {
-  max-width: 960px;
-  margin: 0 auto;
-  padding: 0 1rem;
   font-weight: normal;
 }
 

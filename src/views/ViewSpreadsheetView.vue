@@ -173,7 +173,7 @@ onMounted(async () => {
 .view-spreadsheet {
   display: flex;
   flex-direction: column;
-  height: 100vh;
+  height: 100%; /* fills the app shell's content area (App.vue) */
   padding: 1rem 0;
   box-sizing: border-box;
 }

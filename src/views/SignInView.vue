@@ -18,6 +18,9 @@ const loading = ref(false)
 /** Sign-in was refused because the address has not been verified yet. */
 const needsVerification = ref(false)
 
+/** The button stays inactive until both fields have something in them. */
+const canSubmit = computed(() => email.value.trim() !== '' && password.value !== '')
+
 /** The API's verification link redirects here with ?verification=success|expired|invalid. */
 const verificationNotice = computed((): { text: string; isError: boolean } | null => {
   switch (route.query.verification) {
@@ -47,6 +50,8 @@ async function goToNextPage() {
 }
 
 async function submit() {
+  // Enter in a field submits the form even while the button is disabled.
+  if (!canSubmit.value || loading.value) return
   error.value = ''
   needsVerification.value = false
   loading.value = true
@@ -84,7 +89,9 @@ async function submit() {
         Password
         <input v-model="password" type="password" autocomplete="current-password" required />
       </label>
-      <button type="submit" :disabled="loading">{{ loading ? 'Signing in…' : 'Sign in' }}</button>
+      <button type="submit" class="btn" :disabled="loading || !canSubmit">
+        {{ loading ? 'Signing in…' : 'Sign in' }}
+      </button>
       <p v-if="error" class="error" role="alert">{{ error }}</p>
       <p v-if="needsVerification">
         <button type="button" class="link-button" :disabled="resending" @click="resend(email)">

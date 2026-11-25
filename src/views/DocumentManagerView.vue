@@ -636,15 +636,24 @@ onMounted(async () => {
     <div class="toolbar">
       <h1>Document Manager</h1>
       <div class="toolbar-actions">
-        <button type="button" class="e-btn e-primary" :disabled="loading" @click="openDialog('create', null)">
+        <button type="button" class="btn" :disabled="loading" @click="openDialog('create', null)">
+          <!-- Folder with a plus: makes a new folder. -->
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
+            <path d="M12 10v6M9 13h6" />
+          </svg>
           Create Folder
         </button>
         <button
           type="button"
-          class="e-btn e-primary"
+          class="btn"
           :disabled="loading || uploader.opening.value"
           @click="uploadInto(null)"
         >
+          <!-- Arrow into a tray: same upload icon as the sidebar. -->
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M12 16V4M7 9l5-5 5 5M4 20h16" />
+          </svg>
           Upload File
         </button>
       </div>
@@ -665,7 +674,8 @@ onMounted(async () => {
       :tree-column-index="0"
       :context-menu-items="contextMenuItems"
       :allow-row-drag-and-drop="true"
-      height="100%"
+      grid-lines="Horizontal"
+      height="auto"
       @data-state-change="onDataStateChange"
       @expanded="onExpanded"
       @collapsed="onCollapsed"
@@ -676,9 +686,10 @@ onMounted(async () => {
       @data-bound="enableDragFromWholeRow"
     >
       <e-columns>
-        <e-column field="name" header-text="Name" width="300" template="nameTemplate"></e-column>
-        <e-column field="createdAt" header-text="Created" type="dateTime" :format="dateFormat" width="160"></e-column>
-        <e-column field="lastActivityAt" header-text="Last activity" type="dateTime" width="300" template="lastActivityTemplate"></e-column>
+        <!-- Percent widths share the available space, so the grid never needs a sideways scroll. -->
+        <e-column field="name" header-text="Name" width="40%" template="nameTemplate"></e-column>
+        <e-column field="createdAt" header-text="Created" type="dateTime" :format="dateFormat" width="20%"></e-column>
+        <e-column field="lastActivityAt" header-text="Last activity" type="dateTime" width="40%" template="lastActivityTemplate"></e-column>
       </e-columns>
       <template #lastActivityTemplate="{ data }">
         <span v-if="data.lastActivityAt" class="last-activity" :title="data.lastActivity">
@@ -746,6 +757,42 @@ onMounted(async () => {
 <style scoped>
 .document-manager {
   padding: 2rem 0;
+}
+
+/*
+ * Gray grid lines. Syncfusion draws every TreeGrid border with --color-sf-outline-variant
+ * (an "r, g, b" triplet), so overriding it on the grid recolours them all at once.
+ * Depends on Syncfusion internals: re-check when upgrading @syncfusion packages.
+ */
+.document-manager :deep(.e-treegrid) {
+  --color-sf-outline-variant: var(--color-grid-border-rgb);
+}
+
+/*
+ * Selected row: a light red with dark red text, instead of Syncfusion's purple.
+ * !important because Syncfusion re-colours a selected row on hover with very long selectors.
+ */
+.document-manager :deep(.e-treegrid td.e-active) {
+  background: var(--color-row-selected) !important;
+  color: var(--color-row-selected-text) !important;
+}
+
+/* The muted grey activity detail takes the selected text colour, slightly faded, to stay readable. */
+.document-manager :deep(.e-treegrid td.e-active .last-activity-detail) {
+  color: var(--color-row-selected-text);
+  opacity: 0.85;
+}
+
+/*
+ * A few outer borders (grid frame, header edges) use other colours, so they are set directly to
+ * match the row lines. Drop indicators while dragging keep their own colour: their selectors outrank these.
+ */
+.document-manager :deep(.e-treegrid .e-grid),
+.document-manager :deep(.e-treegrid .e-gridheader),
+.document-manager :deep(.e-treegrid .e-headercontent),
+.document-manager :deep(.e-treegrid .e-headercell),
+.document-manager :deep(.e-treegrid .e-gridcontent) {
+  border-color: rgba(var(--color-grid-border-rgb));
 }
 
 .toolbar {

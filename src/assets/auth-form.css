@@ -13,18 +13,63 @@ form {
 label {
   display: flex;
   flex-direction: column;
-  gap: 0.3rem;
+  gap: 0.4rem;
+  font-size: 0.875rem;
+  font-weight: 600;
+  color: var(--color-heading);
 }
 
+/* Text fields: tall, softly rounded, with a visible focus ring. */
 input {
-  padding: 0.5rem;
+  width: 100%;
+  height: 2.75rem;
+  padding: 0 0.875rem;
+  font: inherit;
   font-size: 1rem;
+  font-weight: 400;
+  color: var(--color-text);
+  background: var(--color-field-background);
+  border: 1px solid var(--color-field-border);
+  border-radius: 6px;
+  outline: none;
+  transition:
+    border-color 0.15s,
+    box-shadow 0.15s;
 }
 
-button {
-  padding: 0.6rem 1.2rem;
-  font-size: 1rem;
-  cursor: pointer;
+input::placeholder {
+  color: var(--color-field-placeholder);
+}
+
+@media (hover: hover) {
+  input:hover:not(:disabled):not(:focus) {
+    border-color: var(--color-field-border-hover);
+  }
+}
+
+input:focus-visible {
+  border-color: var(--color-accent);
+  box-shadow: 0 0 0 3px var(--color-accent-ring);
+}
+
+/* :user-invalid only fires after the user has interacted, so empty forms don't start red. */
+input:user-invalid {
+  border-color: var(--color-danger);
+}
+
+input:user-invalid:focus-visible {
+  box-shadow: 0 0 0 3px var(--color-danger-ring);
+}
+
+input:disabled {
+  background: var(--color-field-disabled);
+  cursor: not-allowed;
+  opacity: 0.7;
+}
+
+/* Submit buttons use the shared .btn class from buttons.css. */
+form .btn {
+  width: 100%;
 }
 
 .error {

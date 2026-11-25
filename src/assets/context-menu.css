@@ -1,0 +1,18 @@
+/*
+ * Grid context menu (right-click on a document row): the highlighted option uses the same light
+ * red as a selected row. The menu is appended to <body>, outside any view, so it can't be styled
+ * from a scoped view style. Syncfusion adds `e-grid-menu` to the wrapper of grid context menus, so
+ * other menus are untouched.
+ * Depends on Syncfusion's menu class names: re-check when upgrading @syncfusion packages.
+ */
+.e-contextmenu-wrapper.e-grid-menu ul .e-menu-item.e-focused,
+.e-contextmenu-wrapper.e-grid-menu ul .e-menu-item.e-selected {
+  background-color: var(--color-row-selected);
+  color: var(--color-row-selected-text);
+  outline: none;
+}
+
+.e-contextmenu-wrapper.e-grid-menu ul .e-menu-item.e-focused .e-menu-icon,
+.e-contextmenu-wrapper.e-grid-menu ul .e-menu-item.e-selected .e-menu-icon {
+  color: var(--color-row-selected-text);
+}
