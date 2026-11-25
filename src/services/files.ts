@@ -35,7 +35,8 @@ export type SignedFileUrl = {
 
 export type ShareUser = {
   id: string
-  name: string
+  first_name: string
+  last_name: string
   email: string
 }
 

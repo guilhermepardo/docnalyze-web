@@ -1,25 +1,41 @@
 <script setup lang="ts">
 import { ref } from 'vue'
 import { RouterLink, useRouter } from 'vue-router'
+import GoogleSignInButton from '@/components/GoogleSignInButton.vue'
 import { useAuthStore } from '@/stores/auth'
+import { useResendVerification } from '@/composables/useResendVerification'
 import { apiErrorMessage } from '@/utils/errors'
 
 const auth = useAuthStore()
 const router = useRouter()
+const { resending, resendMessage, resendError, resend } = useResendVerification()
 
-const name = ref('')
+const firstName = ref('')
+const lastName = ref('')
 const email = ref('')
 const password = ref('')
 const error = ref('')
 const loading = ref(false)
+/** The address the verification link went to, once the account exists. */
+const registeredEmail = ref('')
+
+/** Google accounts come verified, so there is no email step: go straight in. */
+async function onGoogleSignIn() {
+  await router.push({ name: 'upload' })
+}
 
 async function submit() {
   error.value = ''
   loading.value = true
   try {
-    // The API signs the new user in, so go straight to the upload page.
-    await auth.signUp(name.value, email.value, password.value)
-    await router.push({ name: 'upload' })
+    // No token yet: the user signs in after opening the link in the verification email.
+    await auth.signUp({
+      firstName: firstName.value,
+      lastName: lastName.value,
+      email: email.value,
+      password: password.value,
+    })
+    registeredEmail.value = email.value
   } catch (e) {
     error.value = apiErrorMessage(e)
   } finally {
@@ -30,24 +46,73 @@ async function submit() {
 
 <template>
   <main class="auth">
-    <h1>Sign up</h1>
-    <form @submit.prevent="submit">
-      <label>
-        Name
-        <input v-model="name" type="text" autocomplete="name" required />
-      </label>
-      <label>
-        Email
-        <input v-model="email" type="email" autocomplete="email" required />
-      </label>
-      <label>
-        Password
-        <input v-model="password" type="password" autocomplete="new-password" minlength="8" required />
-      </label>
-      <button type="submit" :disabled="loading">{{ loading ? 'Creating account…' : 'Sign up' }}</button>
-      <p v-if="error" class="error" role="alert">{{ error }}</p>
-    </form>
-    <p>Already have an account? <RouterLink :to="{ name: 'sign-in' }">Sign in</RouterLink></p>
+    <template v-if="registeredEmail">
+      <h1>Check your email</h1>
+      <p class="notice" role="status">
+        We sent a verification link to <strong>{{ registeredEmail }}</strong
+        >. Open it to activate your account, then sign in.
+      </p>
+      <p>
+        Didn't get it?
+        <button
+          type="button"
+          class="link-button"
+          :disabled="resending"
+          @click="resend(registeredEmail)"
+        >
+          {{ resending ? 'Sending…' : 'Send it again' }}
+        </button>
+      </p>
+      <p v-if="resendMessage" role="status">{{ resendMessage }}</p>
+      <p v-if="resendError" class="error" role="alert">{{ resendError }}</p>
+      <p><RouterLink :to="{ name: 'sign-in' }">Go to sign in</RouterLink></p>
+    </template>
+
+    <template v-else>
+      <h1>Sign up</h1>
+      <form @submit.prevent="submit">
+        <label>
+          First name
+          <input
+            v-model="firstName"
+            type="text"
+            autocomplete="given-name"
+            maxlength="255"
+            required
+          />
+        </label>
+        <label>
+          Last name
+          <input
+            v-model="lastName"
+            type="text"
+            autocomplete="family-name"
+            maxlength="255"
+            required
+          />
+        </label>
+        <label>
+          Email
+          <input v-model="email" type="email" autocomplete="email" required />
+        </label>
+        <label>
+          Password
+          <input
+            v-model="password"
+            type="password"
+            autocomplete="new-password"
+            minlength="8"
+            required
+          />
+        </label>
+        <button type="submit" :disabled="loading">
+          {{ loading ? 'Creating account…' : 'Sign up' }}
+        </button>
+        <p v-if="error" class="error" role="alert">{{ error }}</p>
+      </form>
+      <GoogleSignInButton text="signup_with" @signed-in="onGoogleSignIn" />
+      <p>Already have an account? <RouterLink :to="{ name: 'sign-in' }">Sign in</RouterLink></p>
+    </template>
   </main>
 </template>
 

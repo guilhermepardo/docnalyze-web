@@ -26,6 +26,7 @@ import { Internationalization } from '@syncfusion/ej2-base'
 import { useRouter } from 'vue-router'
 import { moveFile } from '@/services/files'
 import { apiErrorMessage } from '@/utils/errors'
+import { fullName } from '@/utils/userNames'
 import { useUploadWidget, type UploadedAsset } from '@/composables/useUploadWidget'
 
 // Turns on the TreeGrid's context menu and row drag and drop.
@@ -123,7 +124,7 @@ function lastActivityOf(rowId: string, interaction: LastInteraction | null): Las
   const { type, at, user, item } = interaction
   return {
     lastActivityAt: new Date(at),
-    lastActivity: describeActivity(item.id === rowId, type, user.name, item.name),
+    lastActivity: describeActivity(item.id === rowId, type, fullName(user), item.name),
   }
 }
 
