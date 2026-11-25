@@ -1,13 +1,12 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import { RouterLink, useRouter } from 'vue-router'
+import { RouterLink } from 'vue-router'
 import GoogleSignInButton from '@/components/GoogleSignInButton.vue'
 import { useAuthStore } from '@/stores/auth'
 import { useResendVerification } from '@/composables/useResendVerification'
 import { apiErrorMessage } from '@/utils/errors'
 
 const auth = useAuthStore()
-const router = useRouter()
 const { resending, resendMessage, resendError, resend } = useResendVerification()
 
 const firstName = ref('')
@@ -27,11 +26,6 @@ const canSubmit = computed(
     email.value.trim() !== '' &&
     password.value !== '',
 )
-
-/** Google accounts come verified, so there is no email step: go straight in. */
-async function onGoogleSignIn() {
-  await router.push({ name: 'upload' })
-}
 
 async function submit() {
   // Enter in a field submits the form even while the button is disabled.
@@ -121,7 +115,7 @@ async function submit() {
         </button>
         <p v-if="error" class="error" role="alert">{{ error }}</p>
       </form>
-      <GoogleSignInButton text="signup_with" @signed-in="onGoogleSignIn" />
+      <GoogleSignInButton text="signup_with" />
       <p>Already have an account? <RouterLink :to="{ name: 'sign-in' }">Sign in</RouterLink></p>
     </template>
   </main>

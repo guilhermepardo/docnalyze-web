@@ -1,14 +1,15 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import { RouterLink, useRoute, useRouter } from 'vue-router'
+import { RouterLink, useRoute } from 'vue-router'
 import GoogleSignInButton from '@/components/GoogleSignInButton.vue'
 import { useAuthStore } from '@/stores/auth'
 import { useResendVerification } from '@/composables/useResendVerification'
+import { usePostSignInRedirect } from '@/composables/usePostSignInRedirect'
 import { apiErrorCode, apiErrorMessage } from '@/utils/errors'
 
 const auth = useAuthStore()
-const router = useRouter()
 const route = useRoute()
+const goToNextPage = usePostSignInRedirect()
 const { resending, resendMessage, resendError, resend } = useResendVerification()
 
 const email = ref('')
@@ -40,14 +41,6 @@ const verificationNotice = computed((): { text: string; isError: boolean } | nul
       return null
   }
 })
-
-/** Back to the page that asked for a sign-in, else the upload page. Only same-app paths are followed. */
-async function goToNextPage() {
-  const redirect = typeof route.query.redirect === 'string' ? route.query.redirect : ''
-  await router.push(
-    redirect.startsWith('/') && !redirect.startsWith('//') ? redirect : { name: 'upload' },
-  )
-}
 
 async function submit() {
   // Enter in a field submits the form even while the button is disabled.
@@ -101,7 +94,7 @@ async function submit() {
       <p v-if="resendMessage" role="status">{{ resendMessage }}</p>
       <p v-if="resendError" class="error" role="alert">{{ resendError }}</p>
     </form>
-    <GoogleSignInButton text="signin_with" @signed-in="goToNextPage" />
+    <GoogleSignInButton text="signin_with" />
     <p>No account? <RouterLink :to="{ name: 'sign-up' }">Sign up</RouterLink></p>
   </main>
 </template>

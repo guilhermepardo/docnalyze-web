@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
 import { useAuthStore } from '@/stores/auth'
+import { usePostSignInRedirect } from '@/composables/usePostSignInRedirect'
 import { apiErrorMessage } from '@/utils/errors'
 import { loadGoogleIdentity, type GoogleButtonOptions } from '@/utils/googleIdentity'
 
@@ -8,13 +9,9 @@ const props = withDefaults(defineProps<{ text?: GoogleButtonOptions['text'] }>()
   text: 'continue_with',
 })
 
-const emit = defineEmits<{
-  /** The API accepted the Google credential and the auth store now holds a token. */
-  'signed-in': []
-}>()
-
 const clientId = import.meta.env.VITE_GOOGLE_CLIENT_ID
 const auth = useAuthStore()
+const goToNextPage = usePostSignInRedirect()
 
 const container = ref<HTMLElement>()
 const error = ref('')
@@ -25,7 +22,9 @@ async function handleCredential(credential: string) {
   loading.value = true
   try {
     await auth.signInWithGoogle(credential)
-    emit('signed-in')
+    // Navigate here rather than emitting: storing the token has already unmounted this component
+    // (App.vue swaps to the signed-in layout), and Vue drops events emitted after unmount.
+    await goToNextPage()
   } catch (e) {
     error.value = apiErrorMessage(e)
   } finally {
