@@ -17,8 +17,14 @@ export const useAuthStore = defineStore('auth', () => {
     setToken((await authApi.login(email, password)).access_token)
   }
 
-  async function signUp(name: string, email: string, password: string) {
-    setToken((await authApi.register(name, email, password)).access_token)
+  /** Signs in, or signs up on first use, with a Google ID token. */
+  async function signInWithGoogle(idToken: string) {
+    setToken((await authApi.loginWithGoogle(idToken)).access_token)
+  }
+
+  /** Creates the account; the user signs in after verifying their email. */
+  async function signUp(account: authApi.NewAccount) {
+    await authApi.register(account)
   }
 
   async function signOut() {
@@ -30,5 +36,5 @@ export const useAuthStore = defineStore('auth', () => {
     setToken(null)
   }
 
-  return { token, isAuthenticated, setToken, signIn, signUp, signOut }
+  return { token, isAuthenticated, setToken, signIn, signInWithGoogle, signUp, signOut }
 })

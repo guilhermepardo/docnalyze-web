@@ -9,3 +9,8 @@ export function apiErrorMessage(e: unknown): string {
   }
   return e instanceof Error ? e.message : String(e)
 }
+
+/** The machine-readable `error` code the API puts on some responses (e.g. `email_not_verified`). */
+export function apiErrorCode(e: unknown): string | undefined {
+  return isAxiosError<{ error?: string }>(e) ? e.response?.data?.error : undefined
+}

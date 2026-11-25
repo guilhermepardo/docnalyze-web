@@ -36,12 +36,14 @@ export type LastInteraction = {
   /** `file_accessed`: a file was opened. `file_moved` / `folder_moved`: an item was moved into a folder. */
   type: 'file_accessed' | 'file_moved' | 'folder_moved'
   at: string
-  user: { id: string; name: string }
+  user: { id: string; first_name: string; last_name: string }
   item: { type: 'file' | 'folder'; id: string; name: string }
 }
 
 /** Listed items carry their last interaction; null when nobody has interacted with them yet. */
-export type FolderItem = ((Folder & { type: 'folder' }) | (StoredFile & { type: 'file'; name: string })) & {
+export type FolderItem = (
+  (Folder & { type: 'folder' }) | (StoredFile & { type: 'file'; name: string })
+) & {
   last_interaction: LastInteraction | null
 }
 
