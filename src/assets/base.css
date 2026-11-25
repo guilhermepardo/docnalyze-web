@@ -33,21 +33,100 @@
   --color-heading: var(--vt-c-text-light-1);
   --color-text: var(--vt-c-text-light-1);
 
+  /* Brand accent and form-field tokens (Docusign-inspired direction) */
+  --color-accent: #4f3cf0;
+  --color-accent-ring: rgba(79, 60, 240, 0.25);
+  --color-danger: #c0392b;
+  --color-danger-ring: rgba(192, 57, 43, 0.2);
+  --color-field-background: #ffffff;
+  --color-field-border: #b9b4c4;
+  --color-field-border-hover: #6f6a7d;
+  --color-field-placeholder: #8a8595;
+  --color-field-disabled: #f2f1f4;
+
+  /* Primary buttons: red fill with white text (5.4:1 contrast) */
+  --color-button-primary: #c0392b;
+  --color-button-primary-hover: #a5301f;
+  --color-button-primary-text: #ffffff;
+  --color-button-primary-ring: rgba(192, 57, 43, 0.3);
+
+  /* Navbar: same red as primary buttons, white text */
+  --color-nav-background: var(--color-button-primary);
+  --color-nav-text: #ffffff;
+  --color-nav-hover: rgba(255, 255, 255, 0.16);
+
+  /* Sidebar hover: light red tint with dark red text (the current page uses the solid nav red) */
+  --color-sidebar-hover: #fbe4e1;
+  --color-sidebar-hover-text: #a5301f;
+
+  /*
+   * Selected TreeGrid row: a light red, stronger than the sidebar hover tint, with dark red text
+   * (6.8:1). Light enough that the file and folder icons stay visible.
+   */
+  --color-row-selected: #f4c7c1;
+  --color-row-selected-text: #7a1f14;
+
+  /* TreeGrid lines, as an "r, g, b" triplet because Syncfusion wraps it in rgba() */
+  --color-grid-border-rgb: 236, 236, 236; /* #ececec */
+
   --section-gap: 160px;
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --color-background: var(--vt-c-black);
-    --color-background-soft: var(--vt-c-black-soft);
-    --color-background-mute: var(--vt-c-black-mute);
+/*
+ * Theme is chosen with the navbar switch (src/composables/useTheme.ts), which sets
+ * data-theme on <html>. Light is the default, with a white page. The same switch adds
+ * Syncfusion's `e-dark-mode` class so its grids and viewers follow.
+ * color-scheme keeps native controls (scrollbars, autofill) in step.
+ */
+:root {
+  color-scheme: light;
+}
 
-    --color-border: var(--vt-c-divider-dark-2);
-    --color-border-hover: var(--vt-c-divider-dark-1);
+:root[data-theme='dark'] {
+  color-scheme: dark;
 
-    --color-heading: var(--vt-c-text-dark-1);
-    --color-text: var(--vt-c-text-dark-2);
-  }
+  /* Warm charcoal palette: a hint of brown so the red navbar and buttons feel at home. */
+  --color-background: #1a1817; /* page */
+  --color-background-soft: #232120; /* panels, grid, dialogs */
+  --color-background-mute: #2d2a28; /* hover, selected row */
+
+  --color-border: #3a3634;
+  --color-border-hover: #4d4845;
+
+  --color-heading: #f5f2ef;
+  --color-text: #c9c4bf;
+
+  --color-accent: #8f82ff;
+  --color-accent-ring: rgba(143, 130, 255, 0.35);
+  --color-danger: #ff6b5e;
+  --color-danger-ring: rgba(255, 107, 94, 0.3);
+  --color-field-background: var(--color-background-soft);
+  --color-field-border: #77706a; /* 3:1 against the field, so the edge stays visible */
+  --color-field-border-hover: #9a928b;
+  --color-field-placeholder: #8f8882;
+  --color-field-disabled: var(--color-background-mute);
+  --color-sidebar-hover: rgba(192, 57, 43, 0.22);
+  --color-sidebar-hover-text: #f5f2ef;
+  --color-row-selected: rgba(192, 57, 43, 0.42);
+  --color-row-selected-text: #f5f2ef;
+  --color-grid-border-rgb: 47, 44, 42; /* #2f2c2a, blends with the warm charcoal */
+
+  /* Red navbar and buttons stay the same; the red reads well on dark too. */
+}
+
+/*
+ * Point Syncfusion's dark-mode surfaces at the same warm charcoal so grids and dialogs match
+ * the page. Syncfusion takes these as "r, g, b" triplets. :root.e-dark-mode beats the theme's
+ * own .e-dark-mode block regardless of CSS load order.
+ * Depends on Syncfusion internals (--color-sf-*): re-check when upgrading @syncfusion packages.
+ */
+:root.e-dark-mode {
+  --color-sf-surface: 35, 33, 32; /* #232120 */
+  --color-sf-surface-variant: 35, 33, 32;
+  --color-sf-on-surface: 245, 242, 239; /* #f5f2ef */
+  --color-sf-on-surface-variant: 201, 196, 191; /* #c9c4bf */
+  --color-sf-on-background: 245, 242, 239;
+  --color-sf-outline-variant: 58, 54, 52; /* #3a3634 */
 }
 
 *,
