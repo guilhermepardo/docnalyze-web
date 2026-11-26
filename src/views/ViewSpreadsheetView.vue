@@ -9,19 +9,21 @@ import {
   type BeforeSaveEventArgs,
   type OpenFailureArgs,
 } from '@syncfusion/ej2-vue-spreadsheet'
-import { getFileUrl } from '@/services/files'
 import http, { tokenStorage } from '@/utils/http'
 import { apiErrorMessage } from '@/utils/errors'
-import { nameWithExtension, withoutExtension } from '@/utils/fileNames'
+import { withoutExtension } from '@/utils/fileNames'
 
 const route = useRoute()
 const fileId = computed(() => String(route.params.fileId))
 /** Passed by the Document Manager; used for the heading and as the default save name. */
-const fileName = computed(() => (typeof route.query.name === 'string' ? route.query.name : 'Workbook'))
+const fileName = computed(() =>
+  typeof route.query.name === 'string' ? route.query.name : 'Workbook',
+)
 
 /**
- * Both go to the API's authenticated proxy, which forwards them to the Spreadsheet server. Open
- * requests get the token in `beforeOpen`; save requests are sent by `onBeforeSave` instead.
+ * Both go to the API's authenticated proxy, which forwards them to the Spreadsheet server. The
+ * Spreadsheet's own open requests (the File menu's Open) get the token in `beforeOpen`; save requests
+ * are sent by `onBeforeSave` instead.
  */
 const openUrl = `${import.meta.env.VITE_API_BASE_URL}/spreadsheet/open`
 const saveUrl = `${import.meta.env.VITE_API_BASE_URL}/spreadsheet/save`
@@ -31,14 +33,14 @@ const saving = ref(false)
 const error = ref('')
 
 const spreadsheet = ref<InstanceType<typeof EjsSpreadsheet> | null>(null)
-/** The downloaded workbook, opened once the Spreadsheet is created. */
-let workbook: File | null = null
+/** The workbook converted by the Spreadsheet server (`{"Workbook": ...}`), opened once the Spreadsheet is created. */
+let workbook: string | null = null
 
 /** The file name without its extension, used when saving a copy. */
 const baseName = computed(() => withoutExtension(fileName.value))
 
 function onCreated() {
-  if (workbook) spreadsheet.value?.ej2Instances.open({ file: workbook })
+  if (workbook) spreadsheet.value?.ej2Instances.openFromJson({ file: workbook })
 }
 
 function authHeaders(): Record<string, string> {
@@ -52,7 +54,10 @@ function authHeaders(): Record<string, string> {
 /** The Spreadsheet sends open requests with `fetch(openUrl, requestData)`, so the token goes in here. */
 function onBeforeOpen(args: BeforeOpenEventArgs) {
   const requestData = args.requestData as RequestInit
-  requestData.headers = { ...(requestData.headers as Record<string, string> | undefined), ...authHeaders() }
+  requestData.headers = {
+    ...(requestData.headers as Record<string, string> | undefined),
+    ...authHeaders(),
+  }
 }
 
 function onOpenFailure(args: OpenFailureArgs) {
@@ -96,10 +101,13 @@ async function saveCopy(args: BeforeSaveEventArgs) {
     form.append('JSONData', JSON.stringify(jsonObject.Workbook))
     form.append('fileName', name)
     form.append('saveType', saveType)
+    // The API forwards only these fields and refuses file names with paths.
     form.append('pdfLayoutSettings', JSON.stringify(args.pdfLayoutSettings ?? {}))
-    for (const [key, value] of Object.entries(args.customParams ?? {})) form.append(key, String(value))
 
-    const { data } = await http.post<Blob>('/spreadsheet/save', form, { responseType: 'blob', timeout: 60_000 })
+    const { data } = await http.post<Blob>('/spreadsheet/save', form, {
+      responseType: 'blob',
+      timeout: 60_000,
+    })
     download(data, `${name}.${saveType.toLowerCase()}`)
   } catch (e) {
     error.value = describeSaveError(e)
@@ -122,22 +130,49 @@ function download(blob: Blob, name: string) {
 
 function describeSaveError(e: unknown): string {
   if (isAxiosError(e)) {
-    if (e.response?.status === 401) return 'Your session has expired. Sign in again to save this file.'
-    if (e.response?.status === 502) return 'The spreadsheet service is unavailable. Try again in a moment.'
+    if (e.response?.status === 401)
+      return 'Your session has expired. Sign in again to save this file.'
+    if (e.response?.status === 502)
+      return 'The spreadsheet service is unavailable. Try again in a moment.'
+    if (e.response?.status === 422) {
+      return `Could not save "${fileName.value}": use a file name without slashes, colons or "..".`
+    }
     // Blob responses hide the API's JSON message.
     return `Could not save "${fileName.value}": ${e.message}`
   }
   return `Could not save "${fileName.value}": ${apiErrorMessage(e)}`
 }
 
+function describeOpenError(e: unknown): string {
+  if (isAxiosError(e)) {
+    const status = e.response?.status
+    if (status === 401) return 'Your session has expired. Sign in again to view this file.'
+    if (status === 404) {
+      return `Could not open "${fileName.value}": it no longer exists or is no longer shared with you.`
+    }
+    if (status === 502)
+      return 'The spreadsheet service or file storage is unavailable. Try again in a moment.'
+    if (status && status >= 400 && status < 500) {
+      return `Could not open "${fileName.value}". The file may not be a valid spreadsheet.`
+    }
+  }
+  return `Could not open "${fileName.value}": ${apiErrorMessage(e)}`
+}
+
+/**
+ * Has the Spreadsheet server convert the file (`open`) through the API's proxy, which checks the user
+ * can open the file and fetches it from storage itself: the browser only sends its ID.
+ */
 onMounted(async () => {
   try {
-    const { url } = await getFileUrl(fileId.value)
-    const response = await fetch(url)
-    if (!response.ok) throw new Error(`the download failed (${response.status}).`)
-    workbook = new File([await response.blob()], nameWithExtension(fileName.value, url, 'xlsx'))
+    const { data } = await http.post<string>(
+      '/spreadsheet/open',
+      { fileId: fileId.value },
+      { responseType: 'text', timeout: 60_000 },
+    )
+    workbook = data
   } catch (e) {
-    error.value = `Could not open "${fileName.value}": ${apiErrorMessage(e)}`
+    error.value = describeOpenError(e)
   } finally {
     loading.value = false
   }

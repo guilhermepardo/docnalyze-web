@@ -2,35 +2,32 @@ import http from '@/utils/http'
 import type { StoredFile } from '@/services/folders'
 
 export type UploadSignature = {
+  /** Cloudinary upload endpoint; its resource type (`image` for PDFs, `raw` for Office files) is fixed. */
   upload_url: string
-  cloud_name: string
-  api_key: string
-  timestamp: number
-  folder: string
-  /** Signed value the Upload Widget sends automatically ('uw'). */
-  source: string
-  /** Signed: public ID = original file name (no random suffix). */
-  use_filename: boolean
-  unique_filename: boolean
-  signature: string
+  /** ISO 8601; Cloudinary rejects the signature after this. */
+  expires_at: string
+  /**
+   * Form fields to post with the file, unchanged: they are all signed (folder, new public ID,
+   * allowed format, authenticated delivery, no overwrite).
+   */
+  fields: Record<string, string | number>
 }
 
 /**
- * Asks the API for signed params that allow one direct upload to Cloudinary (valid for 1 hour).
+ * Asks the API for signed params that allow uploading one file directly to Cloudinary (valid for 10 minutes).
+ * The signature only covers a new public ID, so it cannot replace any other file.
+ * @param filename Name of the file to upload; its extension must be pdf, doc, docx, xls or xlsx (422 otherwise).
  * @param folder Optional sub-folder (folder) to upload into; omitted from the request when not provided.
  */
-export async function getUploadSignature(folder?: string): Promise<UploadSignature> {
-  const { data } = await http.post<UploadSignature>(
-    '/files/upload-signature',
-    folder ? { folder } : undefined,
-  )
+export async function getUploadSignature(
+  filename: string,
+  folder?: string,
+): Promise<UploadSignature> {
+  const { data } = await http.post<UploadSignature>('/files/upload-signature', {
+    filename,
+    ...(folder ? { folder } : {}),
+  })
   return data
-}
-
-export type SignedFileUrl = {
-  url: string
-  /** ISO 8601; the link stops working after this. */
-  expires_at: string
 }
 
 export type ShareUser = {
@@ -47,7 +44,7 @@ export type FileShare = {
   created_at: string
 }
 
-/** A file another user shared with the current user (no permanent `secure_url`: use {@link getFileUrl}). */
+/** A file another user shared with the current user; the viewers open it by its ID. */
 export type SharedFile = {
   id: string
   asset_id: string
@@ -73,12 +70,6 @@ export async function moveFile(fileId: string, folder: string | null): Promise<S
   return data.file
 }
 
-/** Short-lived signed link to view a file; works for the owner and for users the file is shared with. */
-export async function getFileUrl(fileId: string): Promise<SignedFileUrl> {
-  const { data } = await http.get<SignedFileUrl>(`/files/${fileId}/url`)
-  return data
-}
-
 /** Users one of your files is shared with (owner only). */
 export async function getFileShares(fileId: string): Promise<FileShare[]> {
   const { data } = await http.get<{ shares: FileShare[] }>(`/files/${fileId}/shares`)
@@ -86,7 +77,7 @@ export async function getFileShares(fileId: string): Promise<FileShare[]> {
 }
 
 /**
- * Lets the user registered under `email` get the file's URL (owner only).
+ * Lets the user registered under `email` open the file (owner only).
  * Rejects with 422 for an unknown email or your own, and 409 when already shared.
  */
 export async function shareFile(fileId: string, email: string): Promise<FileShare> {
@@ -107,7 +98,7 @@ export async function getSharedFiles(): Promise<SharedFile[]> {
 
 /**
  * A file the current user recently opened: one of their own, or one still shared with them.
- * No permanent `secure_url` (use {@link getFileUrl}).
+ * The viewers open it by its ID.
  */
 export type RecentFile = Omit<SharedFile, 'shared_at'> & {
   /**

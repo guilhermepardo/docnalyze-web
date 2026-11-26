@@ -118,7 +118,7 @@ function onContextMenuClick(args: { item: { id?: string } }) {
 
 /* ---------- Filters ---------- */
 
-/** The formats uploads allow (see `useUploadWidget`); the API matches them against each file's format. */
+/** The formats uploads allow (see `useFileUpload`); the API matches them against each file's format. */
 const FORMAT_OPTIONS = [
   { value: 'pdf', text: 'PDF (.pdf)' },
   { value: 'doc', text: 'Word (.doc)' },

@@ -23,7 +23,6 @@ export type StoredFile = {
   format: string | null
   bytes: number
   version: number
-  secure_url: string
   created_at: string
   updated_at: string
 }
@@ -87,8 +86,14 @@ export async function deleteFolder(path: string): Promise<void> {
 /**
  * Fetches the direct subfolders and files of a folder.
  * @param path Folder path relative to the user's root (e.g. "invoices/2026"); omit for the root folder.
+ * @param options.foldersOnly Only the subfolders: the API leaves the files out of the response.
  */
-export async function getFolderContents(path?: string): Promise<FolderContents> {
-  const { data } = await http.get<FolderContents>(folderUrl(path))
+export async function getFolderContents(
+  path?: string,
+  { foldersOnly = false }: { foldersOnly?: boolean } = {},
+): Promise<FolderContents> {
+  const { data } = await http.get<FolderContents>(folderUrl(path), {
+    params: { type: foldersOnly ? 'folder' : undefined },
+  })
   return data
 }
