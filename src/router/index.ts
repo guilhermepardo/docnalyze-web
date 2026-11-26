@@ -42,6 +42,12 @@ const router = createRouter({
       meta: { requiresAuth: true },
     },
     {
+      path: '/recent',
+      name: 'recent-files',
+      component: () => import('../views/RecentFilesView.vue'),
+      meta: { requiresAuth: true },
+    },
+    {
       path: '/documents/:fileId/view',
       name: 'view-file',
       component: () => import('../views/ViewFileView.vue'),
