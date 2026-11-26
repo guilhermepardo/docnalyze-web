@@ -1,0 +1,421 @@
+<script setup lang="ts">
+import '@syncfusion/ej2-material3-theme/styles/treegrid/index.css'
+import '@syncfusion/ej2-material3-theme/styles/multi-select/index.css'
+import { computed, onMounted, provide, ref, watch } from 'vue'
+import { useRouter } from 'vue-router'
+import {
+  TreeGridComponent as EjsTreegrid,
+  ColumnsDirective as EColumns,
+  ColumnDirective as EColumn,
+  ContextMenu,
+} from '@syncfusion/ej2-vue-treegrid'
+import {
+  MultiSelectComponent as EjsMultiselect,
+  CheckBoxSelection,
+} from '@syncfusion/ej2-vue-dropdowns'
+import { getRecentFiles, type RecentFile, type RecentFilesFilters } from '@/services/files'
+import { apiErrorMessage } from '@/utils/errors'
+import { extensionOf } from '@/utils/fileNames'
+import { fullName } from '@/utils/userNames'
+import FileIcon from '@/components/FileIcon.vue'
+
+// Turns on the grid's context menu. The TreeGrid is used as a flat table: recent files have no hierarchy.
+provide('treegrid', [ContextMenu])
+// A checkbox beside each option in the "File formats" dropdown.
+provide('multiselect', [CheckBoxSelection])
+
+/* ---------- Rows ---------- */
+
+/** Which icon a file shows and which page opens it. */
+type FileType = 'pdf' | 'word' | 'excel'
+
+/** One grid row: a file the user recently opened. */
+type RecentRow = {
+  id: string
+  name: string
+  fileType: FileType
+  /** "You" for the user's own files, otherwise the owner's name. */
+  owner: string
+  lastOpenedAt: Date
+}
+
+const FILE_TYPES: Record<string, FileType> = {
+  pdf: 'pdf',
+  doc: 'word',
+  docx: 'word',
+  xls: 'excel',
+  xlsx: 'excel',
+}
+
+/** The page each file type opens in. */
+const VIEW_ROUTES: Record<FileType, string> = {
+  pdf: 'view-file',
+  word: 'view-document',
+  excel: 'view-spreadsheet',
+}
+
+/**
+ * Same rule as the Document Manager: PDFs carry a `format`, Word / Excel (`raw`) files keep the
+ * extension in the public ID, and the name is the last resort. Unknown types count as PDF.
+ */
+function fileTypeOf(file: RecentFile): FileType {
+  const extension =
+    file.format ?? extensionOf(file.public_id) ?? extensionOf(file.original_filename)
+  return FILE_TYPES[extension?.toLowerCase() ?? ''] ?? 'pdf'
+}
+
+function toRow(file: RecentFile): RecentRow {
+  return {
+    id: file.id,
+    name: file.original_filename,
+    fileType: fileTypeOf(file),
+    // The API only sends `folder_id` for the user's own files.
+    owner: 'folder_id' in file ? 'You' : fullName(file.owner),
+    lastOpenedAt: new Date(file.last_accessed_at),
+  }
+}
+
+const rows = ref<RecentRow[]>([])
+const loading = ref(true)
+const error = ref('')
+
+/** Same format as the Document Manager's dates. */
+const dateFormat = { type: 'dateTime', format: 'dd/MM/yyyy HH:mm' }
+
+/* ---------- View file ---------- */
+
+const router = useRouter()
+
+/** Opens a file in the page for its type; opening it again moves it to the top of this list. */
+function viewFile(row: RecentRow) {
+  router.push({
+    name: VIEW_ROUTES[row.fileType],
+    params: { fileId: row.id },
+    query: { name: row.name },
+  })
+}
+
+function onRecordDoubleClick(args: { rowData?: object }) {
+  if (args.rowData) viewFile(args.rowData as RecentRow)
+}
+
+/* ---------- Context menu ---------- */
+
+const contextMenuItems = [{ text: 'View File', id: 'view' }]
+
+/** The row the context menu was opened on. */
+let menuRow: RecentRow | undefined
+
+function onContextMenuOpen(args: { rowInfo?: { rowData?: object }; cancel?: boolean }) {
+  menuRow = args.rowInfo?.rowData as RecentRow | undefined
+  // No menu for the empty area below the rows.
+  if (!menuRow) args.cancel = true
+}
+
+function onContextMenuClick(args: { item: { id?: string } }) {
+  if (menuRow && args.item.id === 'view') viewFile(menuRow)
+}
+
+/* ---------- Filters ---------- */
+
+/** The formats uploads allow (see `useUploadWidget`); the API matches them against each file's format. */
+const FORMAT_OPTIONS = [
+  { value: 'pdf', text: 'PDF (.pdf)' },
+  { value: 'doc', text: 'Word (.doc)' },
+  { value: 'docx', text: 'Word (.docx)' },
+  { value: 'xls', text: 'Excel (.xls)' },
+  { value: 'xlsx', text: 'Excel (.xlsx)' },
+]
+
+/** Formats to list; none selected means every format. */
+const formats = ref<string[]>([])
+const myFiles = ref(true)
+const sharedWithMe = ref(true)
+
+/** The API lists both kinds when `ownership` is left out, so only one box ticked narrows it. */
+const ownership = computed<RecentFilesFilters['ownership']>(() => {
+  if (myFiles.value && !sharedWithMe.value) return 'own'
+  if (sharedWithMe.value && !myFiles.value) return 'shared'
+  return undefined
+})
+
+/** Both boxes cleared: the API has no "neither" filter, so nothing is fetched and the list is empty. */
+const noOwnershipChosen = computed(() => !myFiles.value && !sharedWithMe.value)
+
+const isFiltered = computed(() => formats.value.length > 0 || !myFiles.value || !sharedWithMe.value)
+
+/* ---------- Load ---------- */
+
+/**
+ * Bumped on every fetch, so a slow response for filters the user has since changed is dropped
+ * instead of overwriting the newer one.
+ */
+let latestRequest = 0
+
+async function loadFiles() {
+  const request = ++latestRequest
+  error.value = ''
+
+  if (noOwnershipChosen.value) {
+    rows.value = []
+    loading.value = false
+    return
+  }
+
+  loading.value = true
+  try {
+    const files = await getRecentFiles({ formats: formats.value, ownership: ownership.value })
+    if (request === latestRequest) rows.value = files.map(toRow)
+  } catch (e) {
+    if (request === latestRequest) {
+      rows.value = []
+      error.value = `Could not load your recent files: ${apiErrorMessage(e)}`
+    }
+  } finally {
+    if (request === latestRequest) loading.value = false
+  }
+}
+
+// Every filter change asks the API again. The dropdown reports its value when its popup closes,
+// so ticking several formats in one go is one fetch.
+watch([formats, myFiles, sharedWithMe], loadFiles, { deep: true })
+
+onMounted(loadFiles)
+</script>
+
+<template>
+  <main class="recent-files">
+    <div class="toolbar">
+      <h1>Recent Files</h1>
+    </div>
+    <form class="filters" aria-label="Filter recent files" @submit.prevent>
+      <div class="filter-formats">
+        <label id="formats-label" for="formats">File formats</label>
+        <ejs-multiselect
+          id="formats"
+          v-model="formats"
+          :data-source="FORMAT_OPTIONS"
+          :fields="{ value: 'value', text: 'text' }"
+          mode="CheckBox"
+          placeholder="All formats"
+          :show-select-all="true"
+          select-all-text="Select all"
+          unselect-all-text="Clear all"
+          :show-drop-down-icon="true"
+          :html-attributes="{ 'aria-labelledby': 'formats-label' }"
+        ></ejs-multiselect>
+      </div>
+      <label class="filter-check">
+        <input v-model="myFiles" type="checkbox" />
+        My Files
+      </label>
+      <label class="filter-check">
+        <input v-model="sharedWithMe" type="checkbox" />
+        Shared with me
+      </label>
+    </form>
+    <p v-if="error" class="error" role="alert">{{ error }}</p>
+    <p v-if="loading" role="status">Loading…</p>
+    <template v-if="!loading && !error && rows.length === 0">
+      <p v-if="noOwnershipChosen" class="empty">
+        Tick "My Files", "Shared with me", or both to see files.
+      </p>
+      <p v-else-if="isFiltered" class="empty">No recently opened files match these filters.</p>
+      <p v-else class="empty">
+        You have not opened any files yet. Files you open in Documents show up here.
+      </p>
+    </template>
+    <ejs-treegrid
+      v-if="rows.length > 0"
+      :data-source="rows"
+      id-mapping="id"
+      :context-menu-items="contextMenuItems"
+      grid-lines="Horizontal"
+      height="auto"
+      @record-double-click="onRecordDoubleClick"
+      @context-menu-open="onContextMenuOpen"
+      @context-menu-click="onContextMenuClick"
+    >
+      <e-columns>
+        <!-- Percent widths share the available space, so the grid never needs a sideways scroll. -->
+        <e-column field="name" header-text="Name" width="50%" template="nameTemplate"></e-column>
+        <e-column field="owner" header-text="Owner" width="20%" template="ownerTemplate"></e-column>
+        <e-column
+          field="lastOpenedAt"
+          header-text="Last opened"
+          type="dateTime"
+          :format="dateFormat"
+          width="30%"
+        ></e-column>
+      </e-columns>
+      <!-- The name is a button, so files open from the keyboard too (Enter / Space), not only by double-click. -->
+      <template #nameTemplate="{ data }">
+        <button type="button" class="item-name" :title="data.name" @click="viewFile(data)">
+          <FileIcon class="file-icon" :type="data.fileType" />
+          <span class="item-name-text">{{ data.name }}</span>
+        </button>
+      </template>
+      <template #ownerTemplate="{ data }">
+        <span class="owner" :class="{ shared: data.owner !== 'You' }" :title="data.owner">{{
+          data.owner
+        }}</span>
+      </template>
+    </ejs-treegrid>
+  </main>
+</template>
+
+<style scoped>
+.recent-files {
+  padding: 2rem 0;
+}
+
+/*
+ * Same grid look as the Document Manager: gray grid lines (Syncfusion draws every border with
+ * --color-sf-outline-variant, an "r, g, b" triplet) and a red selected row instead of purple.
+ * Depends on Syncfusion internals: re-check when upgrading @syncfusion packages.
+ */
+.recent-files :deep(.e-treegrid) {
+  --color-sf-outline-variant: var(--color-grid-border-rgb);
+}
+
+/* !important because Syncfusion re-colours a selected row on hover with very long selectors. */
+.recent-files :deep(.e-treegrid td.e-active) {
+  background: var(--color-row-selected) !important;
+  color: var(--color-row-selected-text) !important;
+}
+
+.recent-files :deep(.e-treegrid td.e-active .shared) {
+  color: var(--color-row-selected-text);
+  opacity: 0.85;
+}
+
+.recent-files :deep(.e-treegrid .e-grid),
+.recent-files :deep(.e-treegrid .e-gridheader),
+.recent-files :deep(.e-treegrid .e-headercontent),
+.recent-files :deep(.e-treegrid .e-headercell),
+.recent-files :deep(.e-treegrid .e-gridcontent) {
+  border-color: rgba(var(--color-grid-border-rgb));
+}
+
+.toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  margin-bottom: 1rem;
+}
+
+.filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 0.5rem 1.5rem;
+  margin-bottom: 1rem;
+}
+
+.filter-formats {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  /* Wide enough for a couple of chips; shrinks to the page width on phones. */
+  width: min(100%, 20rem);
+}
+
+/*
+ * A gray border all around the dropdown instead of Material 3's underline: the theme draws a
+ * bottom border (black on hover and focus) and animates a red bar in through ::before / ::after.
+ * !important because the theme's selectors (.e-input-group.e-control-wrapper.e-input-focus:not(...)
+ * x4) outrank anything scoped here. Depends on Syncfusion internals: re-check when upgrading.
+ */
+.recent-files :deep(.e-multiselect.e-input-group) {
+  border: 1px solid var(--color-border-hover) !important;
+  border-radius: 4px !important;
+  padding: 0 0.25rem 0 0.5rem !important;
+}
+
+/* Still a visible focus state, just a darker gray rather than black. */
+.recent-files :deep(.e-multiselect.e-input-group.e-input-focus) {
+  border-color: #6b6b6b !important;
+}
+
+.recent-files :deep(.e-multiselect.e-input-group::before),
+.recent-files :deep(.e-multiselect.e-input-group::after) {
+  display: none !important;
+}
+
+.filter-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  /* Lines the boxes up with the dropdown's text rather than its label. */
+  min-height: 2.5rem;
+  cursor: pointer;
+}
+
+.filter-check input {
+  width: 1rem;
+  height: 1rem;
+  margin: 0;
+  accent-color: var(--color-button-primary);
+  cursor: pointer;
+}
+
+.error {
+  color: #c0392b;
+  margin-bottom: 1rem;
+}
+
+.empty {
+  margin-top: 1rem;
+}
+
+/* Looks like plain cell text; the button is only there for click and keyboard access. */
+.item-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 100%;
+  padding: 0;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  vertical-align: middle;
+  background: none;
+  border: none;
+  cursor: pointer;
+}
+
+@media (hover: hover) {
+  .item-name:hover .item-name-text {
+    text-decoration: underline;
+  }
+}
+
+.item-name:focus-visible {
+  outline: 2px solid var(--color-button-primary);
+  outline-offset: 2px;
+}
+
+.item-name-text,
+.owner {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.owner {
+  display: block;
+}
+
+/* Files shared by someone else: the owner's name in the muted tone. */
+.owner.shared {
+  color: #6b6b6b;
+}
+
+.file-icon {
+  width: 18px;
+  height: 18px;
+  flex-shrink: 0;
+}
+</style>

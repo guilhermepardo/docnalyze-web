@@ -29,6 +29,13 @@ const NAV_ITEMS: NavItem[] = [
     matches: ['document-manager', 'view-file', 'view-document', 'view-spreadsheet'],
     icon: 'M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z',
   },
+  {
+    label: 'Recent',
+    to: 'recent-files',
+    matches: ['recent-files'],
+    // Clock face.
+    icon: 'M12 7v5l3 2M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0z',
+  },
 ]
 
 const SIGN_OUT_ICON = 'M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3M10 17l-5-5 5-5M5 12h11'

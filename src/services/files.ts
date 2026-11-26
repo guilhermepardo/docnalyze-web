@@ -104,3 +104,47 @@ export async function getSharedFiles(): Promise<SharedFile[]> {
   const { data } = await http.get<{ files: SharedFile[] }>('/files/shared')
   return data.files
 }
+
+/**
+ * A file the current user recently opened: one of their own, or one still shared with them.
+ * No permanent `secure_url` (use {@link getFileUrl}).
+ */
+export type RecentFile = Omit<SharedFile, 'shared_at'> & {
+  /**
+   * Present (null for the root folder) only on the user's own files: another user's folder is not
+   * exposed, so its absence also marks a file shared with you.
+   */
+  folder_id?: string | null
+  /** ISO 8601; the last time the user opened the file. */
+  last_accessed_at: string
+}
+
+/** Filters for {@link getRecentFiles}; every one is optional. */
+export type RecentFilesFilters = {
+  /** File formats to keep (e.g. `['pdf', 'docx']`); all formats when empty or omitted. */
+  formats?: string[]
+  /** Only your own files, or only files shared with you; both when omitted. */
+  ownership?: 'own' | 'shared'
+  /** By your last access to each file; newest first (`desc`) when omitted. */
+  order?: 'asc' | 'desc'
+  /** How many to list (1–50); the API lists 20 when omitted. */
+  limit?: number
+}
+
+/**
+ * Files the user recently opened, ordered by when they last opened them.
+ * Rejects with 422 for an invalid filter.
+ */
+export async function getRecentFiles(filters: RecentFilesFilters = {}): Promise<RecentFile[]> {
+  const { formats, ownership, order, limit } = filters
+  const { data } = await http.get<{ files: RecentFile[] }>('/files/recent', {
+    params: {
+      // Sent as one comma-separated value (`format=pdf,docx`), which the API also accepts.
+      format: formats?.length ? formats.join(',') : undefined,
+      ownership,
+      order,
+      limit,
+    },
+  })
+  return data.files
+}
