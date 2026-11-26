@@ -8,17 +8,18 @@ import {
   Toolbar,
   type ServiceFailureArgs,
 } from '@syncfusion/ej2-vue-documenteditor'
-import { getFileUrl } from '@/services/files'
 import http, { tokenStorage } from '@/utils/http'
 import { apiErrorMessage } from '@/utils/errors'
-import { nameWithExtension, withoutExtension } from '@/utils/fileNames'
+import { withoutExtension } from '@/utils/fileNames'
 
 provide('DocumentEditorContainer', [Toolbar])
 
 const route = useRoute()
 const fileId = computed(() => String(route.params.fileId))
 /** Passed by the Document Manager; used for the heading and the download name. */
-const fileName = computed(() => (typeof route.query.name === 'string' ? route.query.name : 'Document'))
+const fileName = computed(() =>
+  typeof route.query.name === 'string' ? route.query.name : 'Document',
+)
 
 /**
  * The editor's own requests (paste with formatting, restrict editing, the toolbar's Open) go to the
@@ -41,9 +42,14 @@ const container = ref<InstanceType<typeof EjsDocumenteditorcontainer> | null>(nu
 
 function describeError(e: unknown): string {
   if (isAxiosError(e)) {
-    if (e.response?.status === 401) return 'Your session has expired. Sign in again to view this file.'
-    if (e.response?.status === 502) return 'The word processor service is unavailable. Try again in a moment.'
-    if (e.response && e.response.status >= 400 && e.response.status < 500) {
+    const status = e.response?.status
+    if (status === 401) return 'Your session has expired. Sign in again to view this file.'
+    if (status === 404) {
+      return `Could not open "${fileName.value}": it no longer exists or is no longer shared with you.`
+    }
+    if (status === 502)
+      return 'The word processor service or file storage is unavailable. Try again in a moment.'
+    if (status && status >= 400 && status < 500) {
       return `Could not open "${fileName.value}". The file may not be a valid Word document.`
     }
   }
@@ -51,18 +57,16 @@ function describeError(e: unknown): string {
 }
 
 /**
- * Downloads the file from its signed link and has the Word Processor server convert it to SFDT
- * (`Import`), through the proxy and the API client so the request carries the token.
+ * Has the Word Processor server convert the file to SFDT (`Import`) through the API's proxy, which
+ * checks the user can open the file and fetches it from storage itself: the browser only sends its ID.
  */
 async function loadDocument(): Promise<string> {
-  const { url } = await getFileUrl(fileId.value)
-  const response = await fetch(url)
-  if (!response.ok) throw new Error(`the download failed (${response.status}).`)
-
-  const form = new FormData()
-  form.append('files', await response.blob(), nameWithExtension(fileName.value, url, 'docx'))
   // Keep the response as text: the editor opens the SFDT JSON string as is.
-  const { data } = await http.post<string>('/word-processor/Import', form, { responseType: 'text', timeout: 60_000 })
+  const { data } = await http.post<string>(
+    '/word-processor/Import',
+    { fileId: fileId.value },
+    { responseType: 'text', timeout: 60_000 },
+  )
   return data
 }
 

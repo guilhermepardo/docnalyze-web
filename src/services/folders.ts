@@ -23,7 +23,6 @@ export type StoredFile = {
   format: string | null
   bytes: number
   version: number
-  secure_url: string
   created_at: string
   updated_at: string
 }

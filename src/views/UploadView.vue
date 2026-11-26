@@ -2,7 +2,7 @@
 import '@syncfusion/ej2-material3-theme/styles/drop-down-list/index.css'
 import { computed, onMounted, ref, shallowRef } from 'vue'
 import { DropDownListComponent as EjsDropdownlist } from '@syncfusion/ej2-vue-dropdowns'
-import { useUploadWidget } from '@/composables/useUploadWidget'
+import { useFileUpload } from '@/composables/useFileUpload'
 import { getFolderContents } from '@/services/folders'
 import { apiErrorMessage } from '@/utils/errors'
 
@@ -124,8 +124,8 @@ onMounted(loadRootFolders)
 
 /* ---------- Upload ---------- */
 
-const uploads = ref<{ name: string; url: string; folder: string }[]>([])
-const uploader = useUploadWidget()
+const uploads = ref<{ id: string; name: string; folder: string }[]>([])
+const uploader = useFileUpload()
 
 function openUploader() {
   const folder = destination.value
@@ -133,8 +133,8 @@ function openUploader() {
     folder: folder?.path,
     onUploaded: (asset) =>
       uploads.value.push({
+        id: asset.asset_id,
         name: asset.original_filename,
-        url: asset.secure_url,
         folder: folder?.path ?? ROOT_NAME,
       }),
   })
@@ -147,47 +147,31 @@ function openUploader() {
       <h1>Upload</h1>
     </div>
     <form class="upload-form" @submit.prevent="openUploader">
-      <div
-        v-for="(level, index) in levels"
-        :key="level.parent?.path ?? HERE_VALUE"
-        class="folder-field"
-      >
+      <div v-for="(level, index) in levels" :key="level.parent?.path ?? HERE_VALUE" class="folder-field">
         <label :id="`folder-label-${index}`" :for="`folder-${index}`">
           {{ level.parent ? `Subfolder of "${level.parent.name}"` : 'Upload to' }}
         </label>
-        <ejs-dropdownlist
-          :id="`folder-${index}`"
-          :value="level.selected"
-          :data-source="level.options"
-          :fields="{ value: 'value', text: 'text' }"
-          :allow-filtering="level.options.length > 10"
-          filter-bar-placeholder="Search folders"
-          :enabled="!uploader.opening.value"
+        <ejs-dropdownlist :id="`folder-${index}`" :value="level.selected" :data-source="level.options"
+          :fields="{ value: 'value', text: 'text' }" :allow-filtering="level.options.length > 10"
+          filter-bar-placeholder="Search folders" :enabled="!uploader.uploading.value"
           :html-attributes="{ 'aria-labelledby': `folder-label-${index}` }"
-          @change="(e: { value: string }) => onFolderChange(index, e.value)"
-        ></ejs-dropdownlist>
+          @change="(e: { value: string }) => onFolderChange(index, e.value)"></ejs-dropdownlist>
       </div>
-      <button type="submit" class="e-btn e-primary" :disabled="uploader.opening.value">
-        {{ uploader.opening.value ? 'Opening the uploader…' : 'Upload files' }}
+      <button type="submit" class="e-btn e-primary" :disabled="uploader.uploading.value">
+        {{ uploader.uploading.value ? 'Uploading…' : 'Upload files' }}
       </button>
     </form>
     <p v-if="foldersError" class="error" role="alert">
       {{ foldersError }}
-      <button
-        v-if="retryFolders"
-        type="button"
-        class="e-btn e-flat"
-        :disabled="loadingFolders"
-        @click="retryFolders()"
-      >
+      <button v-if="retryFolders" type="button" class="e-btn e-flat" :disabled="loadingFolders" @click="retryFolders()">
         Try again
       </button>
     </p>
     <p v-if="uploader.error.value" class="error" role="alert">{{ uploader.error.value }}</p>
     <p v-if="loadingFolders" class="muted" role="status">Loading folders…</p>
     <ul v-if="uploads.length" class="uploads">
-      <li v-for="u in uploads" :key="u.url">
-        <a :href="u.url" target="_blank" rel="noopener">{{ u.name }}</a>
+      <li v-for="u in uploads" :key="u.id">
+        {{ u.name }}
         <span class="muted"> in {{ u.folder }}</span>
       </li>
     </ul>

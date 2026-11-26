@@ -27,7 +27,7 @@ import { useRouter } from 'vue-router'
 import { moveFile } from '@/services/files'
 import { apiErrorMessage } from '@/utils/errors'
 import { fullName } from '@/utils/userNames'
-import { useUploadWidget, type UploadedAsset } from '@/composables/useUploadWidget'
+import { useFileUpload, type UploadedAsset } from '@/composables/useFileUpload'
 
 // Turns on the TreeGrid's context menu and row drag and drop.
 provide('treegrid', [ContextMenu, RowDD])
@@ -444,9 +444,9 @@ function viewFile(row: DocumentRow) {
 
 /* ---------- Upload ---------- */
 
-const uploader = useUploadWidget()
+const uploader = useFileUpload()
 
-/** Opens the upload widget for a folder; null uploads to the user's root folder. */
+/** Picks files and uploads them into a folder; null uploads to the user's root folder. */
 function uploadInto(folder: FolderRow | null) {
   error.value = ''
   uploader.open({
@@ -459,7 +459,7 @@ function uploadInto(folder: FolderRow | null) {
 
 /**
  * Reload the folder so the new files show, then expand it. Files are recorded by the API when
- * Cloudinary's upload webhook arrives, which can lag behind the widget: those not listed yet are
+ * Cloudinary's upload webhook arrives, which can lag behind the upload: those not listed yet are
  * shown from the upload result until the folder is next loaded.
  */
 async function showUploadedFiles(folderId: string | null, uploaded: UploadedAsset[]) {
@@ -647,7 +647,7 @@ onMounted(async () => {
         <button
           type="button"
           class="btn"
-          :disabled="loading || uploader.opening.value"
+          :disabled="loading || uploader.uploading.value"
           @click="uploadInto(null)"
         >
           <!-- Arrow into a tray: same upload icon as the sidebar. -->
@@ -660,7 +660,7 @@ onMounted(async () => {
     </div>
     <p v-if="error" class="error" role="alert">{{ error }}</p>
     <p v-if="uploader.error.value" class="error" role="alert">{{ uploader.error.value }}</p>
-    <p v-if="uploader.opening.value">Opening the uploader…</p>
+    <p v-if="uploader.uploading.value">Uploading…</p>
     <p v-if="loading">Loading…</p>
     <p v-if="moving">Moving…</p>
     <ejs-treegrid

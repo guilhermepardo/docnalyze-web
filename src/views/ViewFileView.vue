@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import '@syncfusion/ej2-material3-theme/styles/pdfviewer/index.css'
-import { computed, onMounted, provide, ref } from 'vue'
+import { computed, provide, ref } from 'vue'
 import { useRoute } from 'vue-router'
 import {
   PdfViewerComponent as EjsPdfviewer,
@@ -18,9 +18,7 @@ import {
   FormDesigner,
   PageOrganizer,
 } from '@syncfusion/ej2-vue-pdfviewer'
-import { getFileUrl } from '@/services/files'
 import { tokenStorage } from '@/utils/http'
-import { apiErrorMessage } from '@/utils/errors'
 
 provide('PdfViewer', [
   Toolbar,
@@ -41,7 +39,9 @@ provide('PdfViewer', [
 const route = useRoute()
 const fileId = computed(() => String(route.params.fileId))
 /** Passed by the Document Manager; used for the heading and the download name. */
-const fileName = computed(() => (typeof route.query.name === 'string' ? route.query.name : 'Document'))
+const fileName = computed(() =>
+  typeof route.query.name === 'string' ? route.query.name : 'Document',
+)
 
 /**
  * The viewer's requests (Load, RenderPdfPages, …) go to the API's authenticated proxy, which forwards
@@ -57,22 +57,17 @@ const ajaxRequestSettings = {
   withCredentials: false,
 }
 
-/**
- * Short-lived signed link to the file. The PDF Viewer server downloads the document from it on Load
- * and caches it afterwards, so the link expiring later does not affect the open document.
- */
-const documentPath = ref<string | null>(null)
-const loading = ref(true)
 const error = ref('')
 
 const viewer = ref<InstanceType<typeof EjsPdfviewer> | null>(null)
 
 /**
- * The link is loaded with `load()` instead of the `document-path` prop: the viewer runs that prop through
- * its HTML sanitizer, which decodes `&times` in `&timestamp=` to `×` and breaks the signed link.
+ * The viewer loads the file's ID, never a URL: the API checks the user can open the file and hands the
+ * PDF Viewer server a short-lived signed link to it in its place. It is loaded with `load()` instead of the
+ * `document-path` prop, which runs its value through the viewer's HTML sanitizer.
  */
 function onViewerCreated() {
-  if (documentPath.value) viewer.value?.ej2Instances.load(documentPath.value, '')
+  viewer.value?.ej2Instances.load(fileId.value, '')
 }
 
 function onDocumentLoadFailed() {
@@ -82,22 +77,14 @@ function onDocumentLoadFailed() {
 function onAjaxRequestFailed(args: { errorStatusCode?: number; errorMessage?: string }) {
   if (args.errorStatusCode === 401) {
     error.value = 'Your session has expired. Sign in again to view this file.'
+  } else if (args.errorStatusCode === 404) {
+    error.value = `Could not open "${fileName.value}": it no longer exists or is no longer shared with you.`
   } else if (args.errorStatusCode === 502) {
     error.value = 'The PDF viewer service is unavailable. Try again in a moment.'
   } else {
     error.value = `Could not load "${fileName.value}"${args.errorMessage ? `: ${args.errorMessage}` : '.'}`
   }
 }
-
-onMounted(async () => {
-  try {
-    documentPath.value = (await getFileUrl(fileId.value)).url
-  } catch (e) {
-    error.value = `Could not open "${fileName.value}": ${apiErrorMessage(e)}`
-  } finally {
-    loading.value = false
-  }
-})
 </script>
 
 <template>
@@ -106,10 +93,8 @@ onMounted(async () => {
       <RouterLink :to="{ name: 'document-manager' }" class="back">&larr; Documents</RouterLink>
       <h1 :title="fileName">{{ fileName }}</h1>
     </div>
-    <p v-if="loading">Loading…</p>
     <p v-if="error" class="error" role="alert">{{ error }}</p>
     <ejs-pdfviewer
-      v-if="documentPath"
       id="pdf-viewer"
       ref="viewer"
       class="viewer"
