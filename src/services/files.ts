@@ -70,6 +70,14 @@ export async function moveFile(fileId: string, folder: string | null): Promise<S
   return data.file
 }
 
+/**
+ * Deletes one of your files, from Cloudinary and the API, along with its shares (owner only).
+ * Rejects with 404 when it does not exist or is not yours, 429 when Cloudinary is rate limited.
+ */
+export async function deleteFile(fileId: string): Promise<void> {
+  await http.delete(`/files/${fileId}`)
+}
+
 /** Users one of your files is shared with (owner only). */
 export async function getFileShares(fileId: string): Promise<FileShare[]> {
   const { data } = await http.get<{ shares: FileShare[] }>(`/files/${fileId}/shares`)

@@ -1,10 +1,18 @@
 <script setup lang="ts">
 import '@syncfusion/ej2-material3-theme/styles/drop-down-list/index.css'
-import { computed, onMounted, ref, shallowRef } from 'vue'
+import '@syncfusion/ej2-material3-theme/styles/dialog/index.css'
+import { computed, defineAsyncComponent, onMounted, ref, shallowRef } from 'vue'
 import { DropDownListComponent as EjsDropdownlist } from '@syncfusion/ej2-vue-dropdowns'
+import { DialogComponent as EjsDialog } from '@syncfusion/ej2-vue-popups'
+import UploadStatusBadge from '@/components/UploadStatusBadge.vue'
 import { useFileUpload } from '@/composables/useFileUpload'
-import { getFolderContents } from '@/services/folders'
+import { useUploadsStore, type TrackedUpload } from '@/stores/uploads'
+import { deleteFile } from '@/services/files'
+import { getFolderContents, type StoredFile } from '@/services/folders'
 import { apiErrorMessage } from '@/utils/errors'
+
+/** Loaded on first use: it brings the PDF viewer and document editor along. */
+const FilePreviewDialog = defineAsyncComponent(() => import('@/components/FilePreviewDialog.vue'))
 
 /* ---------- Destination folder ---------- */
 
@@ -124,20 +132,77 @@ onMounted(loadRootFolders)
 
 /* ---------- Upload ---------- */
 
-const uploads = ref<{ id: string; name: string; folder: string }[]>([])
 const uploader = useFileUpload()
+const uploadsStore = useUploadsStore()
+
+/** Files uploaded since sign-in (also from other pages), newest first, each with its live status. */
+const uploads = computed(() => Object.values(uploadsStore.items).reverse())
 
 function openUploader() {
-  const folder = destination.value
-  uploader.open({
-    folder: folder?.path,
-    onUploaded: (asset) =>
-      uploads.value.push({
-        id: asset.asset_id,
-        name: asset.original_filename,
-        folder: folder?.path ?? ROOT_NAME,
-      }),
-  })
+  notice.value = ''
+  uploader.open({ folder: destination.value?.path })
+}
+
+/* ---------- Processed file actions ---------- */
+
+/** A processed upload, whose file the API recorded, so it can be opened or deleted. */
+type ProcessedUpload = TrackedUpload & { file: StoredFile }
+
+function isProcessed(upload: TrackedUpload): upload is ProcessedUpload {
+  return upload.status === 'processed' && upload.file !== undefined
+}
+
+/** Shown after a delete, naming the file that is gone from the list. */
+const notice = ref('')
+
+/** The upload whose file the preview dialog shows; null while it is closed. */
+const previewing = ref<ProcessedUpload | null>(null)
+
+function viewFile(upload: ProcessedUpload) {
+  notice.value = ''
+  previewing.value = upload
+}
+
+const deleteDialog = ref<InstanceType<typeof EjsDialog> | null>(null)
+/** The upload whose file the confirmation dialog is about. */
+const deleting = ref<ProcessedUpload | null>(null)
+const deleteError = ref('')
+const deleteSaving = ref(false)
+
+const deleteButtons = computed(() => [
+  { click: () => deleteDialog.value?.hide(), buttonModel: { content: 'Cancel' } },
+  {
+    click: confirmDelete,
+    buttonModel: {
+      content: deleteSaving.value ? 'Deleting…' : 'Delete',
+      isPrimary: true,
+      disabled: deleteSaving.value,
+    },
+  },
+])
+
+function askDelete(upload: ProcessedUpload) {
+  notice.value = ''
+  deleting.value = upload
+  deleteError.value = ''
+  deleteDialog.value?.show()
+}
+
+async function confirmDelete() {
+  const upload = deleting.value
+  if (!upload || deleteSaving.value) return
+  deleteSaving.value = true
+  deleteError.value = ''
+  try {
+    await deleteFile(upload.file.id)
+    uploadsStore.forget(upload.uploadId)
+    notice.value = `"${upload.name}" was deleted.`
+    deleteDialog.value?.hide()
+  } catch (e) {
+    deleteError.value = `Could not delete "${upload.name}": ${apiErrorMessage(e)}`
+  } finally {
+    deleteSaving.value = false
+  }
 }
 </script>
 
@@ -168,13 +233,43 @@ function openUploader() {
       </button>
     </p>
     <p v-if="uploader.error.value" class="error" role="alert">{{ uploader.error.value }}</p>
+    <p v-if="notice" class="notice" role="status">{{ notice }}</p>
     <p v-if="loadingFolders" class="muted" role="status">Loading folders…</p>
     <ul v-if="uploads.length" class="uploads">
-      <li v-for="u in uploads" :key="u.id">
-        {{ u.name }}
-        <span class="muted"> in {{ u.folder }}</span>
+      <li v-for="u in uploads" :key="u.uploadId">
+        <span class="upload-name">{{ u.name }}</span>
+        <span class="muted"> in {{ u.folder ?? ROOT_NAME }}</span>
+        <UploadStatusBadge :upload="u" />
+        <span v-if="u.status === 'rejected' || u.status === 'failed'" class="error-detail">{{ u.reason }}</span>
+        <span v-else-if="u.status === 'processing' && u.stalled" class="muted">
+          Taking longer than usual: it will show in the folder once ready.
+        </span>
+        <span v-if="isProcessed(u)" class="upload-actions">
+          <button type="button" class="e-btn e-small" @click="viewFile(u)">
+            View File
+          </button>
+          <button type="button" class="e-btn e-small e-danger" @click="askDelete(u)">Delete File</button>
+        </span>
       </li>
     </ul>
+    <FilePreviewDialog
+      :file="previewing?.file ?? null"
+      :name="previewing?.name ?? ''"
+      @close="previewing = null"
+    />
+    <ejs-dialog
+      ref="deleteDialog"
+      header="Delete file"
+      width="320px"
+      :visible="false"
+      :is-modal="true"
+      :show-close-icon="true"
+      :close-on-escape="true"
+      :buttons="deleteButtons"
+    >
+      <p>Delete "{{ deleting?.name }}"? It is removed for everyone it is shared with, and cannot be undone.</p>
+      <p v-if="deleteError" class="error" role="alert">{{ deleteError }}</p>
+    </ejs-dialog>
   </main>
 </template>
 
@@ -239,5 +334,37 @@ function openUploader() {
 
 .uploads {
   margin-top: 1rem;
+  padding-left: 0;
+  list-style: none;
+}
+
+.uploads li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem 0.5rem;
+  padding: 0.4rem 0;
+  border-bottom: 1px solid var(--color-border);
+}
+
+.upload-name {
+  overflow-wrap: anywhere;
+}
+
+.upload-actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-left: auto;
+}
+
+.notice {
+  color: var(--color-success);
+  margin-bottom: 1rem;
+}
+
+.error-detail {
+  color: var(--color-danger);
+  font-size: 0.875rem;
 }
 </style>
