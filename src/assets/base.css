@@ -38,6 +38,7 @@
   --color-accent-ring: rgba(79, 60, 240, 0.25);
   --color-danger: #c0392b;
   --color-danger-ring: rgba(192, 57, 43, 0.2);
+  --color-success: #1e7b34;
   --color-field-background: #ffffff;
   --color-field-border: #b9b4c4;
   --color-field-border-hover: #6f6a7d;
@@ -98,6 +99,7 @@
 
   --color-accent: #8f82ff;
   --color-accent-ring: rgba(143, 130, 255, 0.35);
+  --color-success: #5cc97a;
   --color-danger: #ff6b5e;
   --color-danger-ring: rgba(255, 107, 94, 0.3);
   --color-field-background: var(--color-background-soft);

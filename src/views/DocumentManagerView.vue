@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import '@syncfusion/ej2-material3-theme/styles/treegrid/index.css'
-import { computed, nextTick, onMounted, provide, ref } from 'vue'
+import { computed, nextTick, onMounted, provide, ref, watch } from 'vue'
 import {
   TreeGridComponent as EjsTreegrid,
   ColumnsDirective as EColumns,
@@ -28,6 +28,8 @@ import { moveFile } from '@/services/files'
 import { apiErrorMessage } from '@/utils/errors'
 import { fullName } from '@/utils/userNames'
 import { useFileUpload, type UploadedAsset } from '@/composables/useFileUpload'
+import UploadStatusBadge from '@/components/UploadStatusBadge.vue'
+import { useUploadsStore, type TrackedUpload } from '@/stores/uploads'
 
 // Turns on the TreeGrid's context menu and row drag and drop.
 provide('treegrid', [ContextMenu, RowDD])
@@ -52,6 +54,10 @@ type DocumentRow = {
   expanded?: boolean
   /** Files only. */
   fileType?: FileType
+  /** Files uploaded from this page: the upload's ID in the uploads store, whose status the row shows. */
+  uploadId?: string
+  /** A copy of that upload's status, refreshed by {@link syncUploadStatuses} (the grid only sees new rows when rebound). */
+  upload?: TrackedUpload
 }
 
 type FolderRow = DocumentRow & { kind: 'folder'; path: string }
@@ -318,7 +324,7 @@ async function moveRow(row: DocumentRow, destination: FolderRow | null) {
   if (row.parentId === (destination?.id ?? null)) return
 
   if (row.id.startsWith('upload:')) {
-    error.value = `"${row.name}" is still being processed. Try again in a moment.`
+    error.value = notReadyMessage(row)
     return
   }
   // Collapsed subfolders are not known to the grid's own check.
@@ -435,7 +441,7 @@ const VIEW_ROUTES: Record<FileType, string> = { pdf: 'view-file', word: 'view-do
 /** Opens a file in the page for its type: PDF viewer, Document Editor or Spreadsheet. */
 function viewFile(row: DocumentRow) {
   if (row.id.startsWith('upload:')) {
-    error.value = `"${row.name}" is still being processed. Try again in a moment.`
+    error.value = notReadyMessage(row)
     return
   }
   const name = VIEW_ROUTES[row.fileType ?? 'pdf']
@@ -457,6 +463,15 @@ function uploadInto(folder: FolderRow | null) {
   })
 }
 
+/** Why a file row that is not recorded yet cannot be opened or moved. */
+function notReadyMessage(row: DocumentRow): string {
+  const upload = row.upload
+  if (upload?.status === 'rejected' || upload?.status === 'failed') {
+    return `"${row.name}" was not uploaded${upload.reason ? `: ${upload.reason}` : '.'}`
+  }
+  return `"${row.name}" is still being processed. Try again in a moment.`
+}
+
 /**
  * Reload the folder so the new files show, then expand it. Files are recorded by the API when
  * Cloudinary's upload webhook arrives, which can lag behind the upload: those not listed yet are
@@ -469,13 +484,21 @@ async function showUploadedFiles(folderId: string | null, uploaded: UploadedAsse
   let children: DocumentRow[]
   try {
     const contents = await getFolderContents(folder?.path)
-    const listedAssetIds = new Set(contents.items.map((item) => (item.type === 'file' ? item.asset_id : null)))
+    const listedFileIds = new Map<string, string>()
+    for (const item of contents.items) if (item.type === 'file') listedFileIds.set(item.asset_id, item.id)
+    const uploadIdsByFileId = new Map(
+      uploaded.flatMap((asset) => {
+        const fileId = listedFileIds.get(asset.asset_id)
+        return fileId ? [[fileId, asset.upload_id] as const] : []
+      }),
+    )
     children = [
-      ...toRows(contents, folderId),
+      ...toRows(contents, folderId).map((row) => ({ ...row, uploadId: uploadIdsByFileId.get(row.id) })),
       ...uploaded
-        .filter((asset) => !listedAssetIds.has(asset.asset_id))
+        .filter((asset) => !listedFileIds.has(asset.asset_id))
         .map((asset) => ({
-          id: `upload:${asset.asset_id}`,
+          id: `upload:${asset.upload_id}`,
+          uploadId: asset.upload_id,
           parentId: folderId,
           kind: 'file' as const,
           name: asset.original_filename,
@@ -501,8 +524,36 @@ async function showUploadedFiles(folderId: string | null, uploaded: UploadedAsse
       ...children.filter((row) => row.kind === 'file'),
     ]
   }
-  bindRows()
+  if (!syncUploadStatuses()) bindRows()
 }
+
+/* ---------- Upload status ---------- */
+
+const uploadsStore = useUploadsStore()
+
+/**
+ * Copies each uploaded file's status onto its row, and gives a file the API has just recorded its real
+ * ID, so it can be opened and moved. Rebinds the grid when anything changed; returns whether it did.
+ */
+function syncUploadStatuses(): boolean {
+  let changed = false
+  for (const row of rows) {
+    const upload = row.uploadId ? uploadsStore.items[row.uploadId] : undefined
+    if (!upload) continue
+    if (row.upload?.status !== upload.status || row.upload.stalled !== upload.stalled) {
+      row.upload = { ...upload }
+      changed = true
+    }
+    if (upload.file && row.id.startsWith('upload:')) {
+      row.id = upload.file.id
+      changed = true
+    }
+  }
+  if (changed) bindRows()
+  return changed
+}
+
+watch(() => uploadsStore.items, syncUploadStatuses, { deep: true })
 
 /* ---------- Create / rename / delete dialog ---------- */
 
@@ -715,6 +766,7 @@ onMounted(async () => {
             >{{ FILE_ICONS[data.fileType as FileType].label }}</text>
           </svg>
           <span>{{ data.name }}</span>
+          <UploadStatusBadge v-if="data.upload" :upload="data.upload" />
         </span>
       </template>
     </ejs-treegrid>

@@ -7,6 +7,7 @@ import { registerLicense } from '@syncfusion/ej2-base'
 import App from './App.vue'
 import router from './router'
 import { useAuthStore } from './stores/auth'
+import { useUploadsStore } from './stores/uploads'
 import { UNAUTHORIZED_EVENT } from './utils/http'
 
 // Must run before any Syncfusion component renders.
@@ -21,6 +22,9 @@ const app = createApp(App)
 
 app.use(createPinia())
 app.use(router)
+
+// Listens for upload results (sent by the API over WebSocket) whenever a user is signed in.
+useUploadsStore().start()
 
 // When the session expires mid-use, sign out locally and send the user to sign in again.
 window.addEventListener(UNAUTHORIZED_EVENT, () => {

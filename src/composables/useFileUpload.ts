@@ -1,6 +1,7 @@
 import { onBeforeUnmount, ref } from 'vue'
 import { isAxiosError } from 'axios'
 import { getUploadSignature, type UploadSignature } from '@/services/files'
+import { useUploadsStore } from '@/stores/uploads'
 
 /** The fields of a Cloudinary upload result this app uses. */
 export type UploadedAsset = {
@@ -10,6 +11,11 @@ export type UploadedAsset = {
   /** Missing for `raw` uploads (Word and Excel files). */
   format?: string
   created_at: string
+  /**
+   * Not from Cloudinary: the `public_id` the upload was signed with, which names the upload in
+   * {@link useUploadsStore} (its status, live from the API).
+   */
+  upload_id: string
 }
 
 /** File extensions that can be uploaded: PDF, Word and spreadsheet documents. The API enforces the same list. */
@@ -58,12 +64,12 @@ async function uploadToCloudinary(
   form.append('file', file)
 
   const response = await fetch(signature.upload_url, { method: 'POST', body: form, signal })
-  const body = (await response.json().catch(() => ({}))) as UploadedAsset & {
+  const body = (await response.json().catch(() => ({}))) as Omit<UploadedAsset, 'upload_id'> & {
     error?: { message?: string }
   }
   if (!response.ok)
     throw new Error(body.error?.message ?? `Cloudinary rejected the upload (${response.status}).`)
-  return body
+  return { ...body, upload_id: String(signature.fields.public_id) }
 }
 
 export type UploadFilesOptions = {
@@ -79,8 +85,12 @@ export type UploadFilesOptions = {
  * Picks files and uploads each one directly to Cloudinary. Every file gets its own upload signature from
  * the API, which fixes the file's format, folder, a new public ID and authenticated delivery, and expires
  * after a few minutes.
+ *
+ * Each file's status ("Uploading", "Processing", then "Processed" or "Rejected" once the API ran
+ * Cloudinary's webhook for it) is tracked in {@link useUploadsStore} under its `upload_id`.
  */
 export function useFileUpload() {
+  const uploads = useUploadsStore()
   const uploading = ref(false)
   const error = ref('')
   const controller = new AbortController()
@@ -105,12 +115,21 @@ export function useFileUpload() {
           errors.push(`"${file.name}": files can be at most ${MAX_FILE_BYTES / 1024 / 1024} MB.`)
           continue
         }
+        let uploadId: string | null = null
         try {
           const signature = await getUploadSignature(file.name, folder)
+          uploadId = String(signature.fields.public_id)
+          uploads.track(uploadId, file.name, folder)
           const asset = await uploadToCloudinary(file, signature, controller.signal)
+          uploads.markProcessing(uploadId)
           uploaded.push(asset)
           onUploaded?.(asset)
         } catch (e) {
+          if (uploadId)
+            uploads.markFailed(
+              uploadId,
+              controller.signal.aborted ? 'Upload cancelled.' : describeError(e),
+            )
           if (controller.signal.aborted) return
           errors.push(`"${file.name}": ${describeError(e)}`)
         }
