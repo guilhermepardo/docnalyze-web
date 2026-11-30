@@ -29,6 +29,7 @@ import { apiErrorMessage } from '@/utils/errors'
 import { fullName } from '@/utils/userNames'
 import { useFileUpload, type UploadedAsset } from '@/composables/useFileUpload'
 import UploadStatusBadge from '@/components/UploadStatusBadge.vue'
+import ShareFilePanel from '@/components/ShareFilePanel.vue'
 import { useUploadsStore, type TrackedUpload } from '@/stores/uploads'
 
 // Turns on the TreeGrid's context menu and row drag and drop.
@@ -393,11 +394,13 @@ async function showMovedRow(row: DocumentRow, destination: FolderRow | null) {
 /* ---------- Context menu ---------- */
 
 type DialogAction = 'create' | 'rename' | 'delete'
-type MenuAction = DialogAction | 'upload' | 'view'
+type MenuAction = DialogAction | 'upload' | 'view' | 'share'
 
 /** Each item shows only on rows with its `target` class (see `onRowDataBound`). */
 const contextMenuItems = [
   { text: 'View File', target: '.file-row', id: 'view' },
+  // Every file listed here is in the signed-in user's own folders, so they own it and can share it.
+  { text: 'Share File', target: '.file-row', id: 'share' },
   { text: 'Upload File', target: '.folder-row', id: 'upload' },
   { text: 'Create Folder', target: '.folder-row', id: 'create' },
   { text: 'Rename Folder', target: '.folder-row', id: 'rename' },
@@ -425,6 +428,10 @@ function onContextMenuClick(args: { item: { id?: string } }) {
     viewFile(menuRow)
     return
   }
+  if (action === 'share') {
+    shareFile(menuRow)
+    return
+  }
   const folder = findFolder(menuRow.id)
   if (!folder) return
   if (action === 'upload') uploadInto(folder)
@@ -446,6 +453,21 @@ function viewFile(row: DocumentRow) {
   }
   const name = VIEW_ROUTES[row.fileType ?? 'pdf']
   router.push({ name, params: { fileId: row.id }, query: { name: row.name } })
+}
+
+/* ---------- Share file ---------- */
+
+/** The file shown in the share side panel; null when the panel is closed. */
+const sharing = ref<{ name: string; fileType: FileType } | null>(null)
+
+/** Opens the share side panel for a file. Files still uploading are not recorded yet, so they cannot be shared. */
+function shareFile(row: DocumentRow) {
+  if (row.id.startsWith('upload:')) {
+    error.value = notReadyMessage(row)
+    return
+  }
+  error.value = ''
+  sharing.value = { name: row.name, fileType: row.fileType ?? 'pdf' }
 }
 
 /* ---------- Upload ---------- */
@@ -803,6 +825,8 @@ onMounted(async () => {
         <p v-if="dialogError" class="error" role="alert">{{ dialogError }}</p>
       </form>
     </ejs-dialog>
+
+    <ShareFilePanel :file="sharing" @close="sharing = null" />
   </main>
 </template>
 
