@@ -3,14 +3,15 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import FileIcon from '@/components/FileIcon.vue'
 import { isAxiosError } from 'axios'
 import { getFileShares, revokeFileShare, shareFile, type ShareUser } from '@/services/files'
-import { MIN_USER_SEARCH_LENGTH, getSharedWithUsers, searchUsers } from '@/services/users'
+import { MIN_USER_SEARCH_LENGTH, getContacts, searchUsers } from '@/services/users'
 import { apiErrorMessage } from '@/utils/errors'
 import { fullName } from '@/utils/userNames'
 
 /**
  * Side panel, docked to the right edge of the screen, where a file's owner shares it with other
- * users. With an empty input it lists the people the owner already shares files with; typing
- * searches them by name or part of their email, and finds anyone else by their exact email.
+ * users. With an empty input it lists the owner's contacts (users they know, e.g. from sharing
+ * files either way); typing searches them by name or part of their email, and finds anyone else by
+ * their exact email.
  * Each person listed can be given access to this file, or have it removed.
  */
 const props = defineProps<{
@@ -31,11 +32,11 @@ watch(
   () => props.file,
   async (file) => {
     query.value = ''
-    latestRecipientsLoad++
-    recipients.value = []
-    loadingRecipients.value = false
-    recipientsRequested.value = false
-    recipientsError.value = ''
+    latestContactsLoad++
+    contacts.value = []
+    loadingContacts.value = false
+    contactsRequested.value = false
+    contactsError.value = ''
     resetFileShares()
     if (!file) return
     await nextTick()
@@ -43,41 +44,41 @@ watch(
   },
 )
 
-/* ---------- People already shared with ---------- */
+/* ---------- Contacts ---------- */
 
-const recipients = ref<ShareUser[]>([])
-const loadingRecipients = ref(false)
-const recipientsError = ref('')
+const contacts = ref<ShareUser[]>([])
+const loadingContacts = ref(false)
+const contactsError = ref('')
 /** Set once the list has been asked for since the panel opened, so focusing again does not refetch. */
-const recipientsRequested = ref(false)
+const contactsRequested = ref(false)
 
 /**
  * Fetches the list, and who this file is shared with, on the input's first focus (click or Tab)
  * after the panel opens: nothing is listed before that, so nothing is needed sooner.
  */
 function onInputFocus() {
-  if (recipientsRequested.value || !props.file) return
-  recipientsRequested.value = true
-  loadRecipients()
+  if (contactsRequested.value || !props.file) return
+  contactsRequested.value = true
+  loadContacts()
   loadFileShares(props.file.id)
 }
 
 /** Bumped on every load and when the panel switches file, so a late response is dropped. */
-let latestRecipientsLoad = 0
+let latestContactsLoad = 0
 
-async function loadRecipients() {
-  const id = ++latestRecipientsLoad
-  loadingRecipients.value = true
-  recipientsError.value = ''
+async function loadContacts() {
+  const id = ++latestContactsLoad
+  loadingContacts.value = true
+  contactsError.value = ''
   try {
-    const users = await getSharedWithUsers()
-    if (id === latestRecipientsLoad) recipients.value = users
+    const users = await getContacts()
+    if (id === latestContactsLoad) contacts.value = users
   } catch (e) {
-    if (id !== latestRecipientsLoad) return
-    recipients.value = []
-    recipientsError.value = `Could not load the people you share files with: ${apiErrorMessage(e)}`
+    if (id !== latestContactsLoad) return
+    contacts.value = []
+    contactsError.value = `Could not load your contacts: ${apiErrorMessage(e)}`
   } finally {
-    if (id === latestRecipientsLoad) loadingRecipients.value = false
+    if (id === latestContactsLoad) loadingContacts.value = false
   }
 }
 
@@ -88,14 +89,14 @@ const SEARCH_DELAY_MS = 300
 
 const query = ref('')
 const trimmedQuery = computed(() => query.value.trim())
-/** Long enough for the API to search; shorter text only filters the recipients in the browser. */
+/** Long enough for the API to search; shorter text only filters the contacts in the browser. */
 const searchesEveryone = computed(() => trimmedQuery.value.length >= MIN_USER_SEARCH_LENGTH)
 
-/** Recipients whose full name or email contains the typed text, matched instantly in the browser. */
-const matchingRecipients = computed(() => {
+/** Contacts whose full name or email contains the typed text, matched instantly in the browser. */
+const matchingContacts = computed(() => {
   const text = trimmedQuery.value.toLowerCase()
-  if (!text) return recipients.value
-  return recipients.value.filter(
+  if (!text) return contacts.value
+  return contacts.value.filter(
     (user) => fullName(user).toLowerCase().includes(text) || user.email.toLowerCase().includes(text),
   )
 })
@@ -106,10 +107,10 @@ const searching = ref(false)
 const searchError = ref('')
 
 /**
- * What the list shows: the recipients while the input is empty or too short, then the matching
- * recipients straight away while the search runs, replaced by the API's results when they arrive.
+ * What the list shows: the contacts while the input is empty or too short, then the matching
+ * contacts straight away while the search runs, replaced by the API's results when they arrive.
  */
-const shownUsers = computed(() => (searchesEveryone.value && searchResults.value) || matchingRecipients.value)
+const shownUsers = computed(() => (searchesEveryone.value && searchResults.value) || matchingContacts.value)
 
 let searchTimer: ReturnType<typeof setTimeout> | undefined
 /** Bumped on every search, so a slow response for older text never replaces newer results. */
@@ -183,7 +184,7 @@ function setShared(userId: string, shared: boolean) {
   sharedUserIds.value = next
 }
 
-/** Gives the user access to the file; they then show in the list of people shared with. */
+/** Gives the user access to the file; they then show in the contacts list (the API adds them too). */
 async function share(user: ShareUser) {
   const file = props.file
   if (!file || pendingUserIds.value.has(user.id)) return
@@ -204,14 +205,14 @@ async function share(user: ShareUser) {
   }
   if (generation !== fileGeneration) return
   setShared(user.id, true)
-  if (!recipients.value.some((recipient) => recipient.id === user.id)) {
-    recipients.value = [user, ...recipients.value]
+  if (!contacts.value.some((contact) => contact.id === user.id)) {
+    contacts.value = [user, ...contacts.value]
   }
   setPending(user.id, false)
 }
 
 /**
- * Removes the user's access to the file. They stay listed until the panel reopens, so a removal
+ * Removes the user's access to the file. They stay a contact, so a removal
  * made by mistake can be undone with Share File.
  */
 async function removeShare(user: ShareUser) {
@@ -292,18 +293,19 @@ onBeforeUnmount(() => {
           />
         </form>
 
-        <p v-if="recipientsError" class="error" role="alert">{{ recipientsError }}</p>
+        <p v-if="contactsError" class="error" role="alert">{{ contactsError }}</p>
         <p v-if="searchError" class="error" role="alert">{{ searchError }}</p>
         <p v-if="fileSharesError" class="error" role="alert">{{ fileSharesError }}</p>
         <p v-if="actionError" class="error" role="alert">{{ actionError }}</p>
 
         <template v-if="!trimmedQuery">
-          <p v-if="loadingRecipients" class="hint" role="status">Loading…</p>
-          <p v-else-if="recipientsRequested && !recipientsError && recipients.length === 0" class="hint">
-            You have not shared files with anyone yet. Enter someone's full email address to find
+          <p v-if="loadingContacts" class="hint" role="status">Loading…</p>
+          <p v-else-if="contactsRequested && !contactsError && contacts.length === 0" class="hint">
+            No contacts yet. People you share files with, or who share files with you, are added
+            here. Enter someone's full email address to find
             them.
           </p>
-          <p v-else-if="recipients.length" class="section-label">People you share files with</p>
+          <p v-else-if="contacts.length" class="section-label">Your contacts</p>
         </template>
         <template v-else>
           <p class="section-label" role="status">

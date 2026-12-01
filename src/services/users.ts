@@ -5,18 +5,18 @@ import type { ShareUser } from '@/services/files'
 export const MIN_USER_SEARCH_LENGTH = 2
 
 /**
- * Users the signed-in user currently shares at least one of their files with, most recently
- * shared with first.
+ * The signed-in user's contacts: users they know (today, everyone they shared a file with or
+ * received one from, kept after unsharing). Most recent interaction first.
  */
-export async function getSharedWithUsers(): Promise<ShareUser[]> {
-  const { data } = await http.get<{ users: ShareUser[] }>('/users/shared-with')
+export async function getContacts(): Promise<ShareUser[]> {
+  const { data } = await http.get<{ users: ShareUser[] }>('/users/contacts')
   return data.users
 }
 
 /**
- * Users to share a file with, 10 at most: people the signed-in user already shares files with whose
- * name or email contains `search`, plus anyone else whose email is exactly `search` (both
- * case-insensitive). People already shared with come first. The signed-in user is never included.
+ * Users to share a file with, 10 at most: the signed-in user's contacts whose name or email contains
+ * `search`, plus anyone else whose email is exactly `search` (both case-insensitive). Contacts come
+ * first. The signed-in user is never included.
  */
 export async function searchUsers(search: string): Promise<ShareUser[]> {
   const { data } = await http.get<{ users: ShareUser[] }>('/users', { params: { search } })
