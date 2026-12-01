@@ -458,7 +458,7 @@ function viewFile(row: DocumentRow) {
 /* ---------- Share file ---------- */
 
 /** The file shown in the share side panel; null when the panel is closed. */
-const sharing = ref<{ name: string; fileType: FileType } | null>(null)
+const sharing = ref<{ id: string; name: string; fileType: FileType } | null>(null)
 
 /** Opens the share side panel for a file. Files still uploading are not recorded yet, so they cannot be shared. */
 function shareFile(row: DocumentRow) {
@@ -467,7 +467,7 @@ function shareFile(row: DocumentRow) {
     return
   }
   error.value = ''
-  sharing.value = { name: row.name, fileType: row.fileType ?? 'pdf' }
+  sharing.value = { id: row.id, name: row.name, fileType: row.fileType ?? 'pdf' }
 }
 
 /* ---------- Upload ---------- */

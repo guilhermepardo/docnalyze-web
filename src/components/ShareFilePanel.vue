@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import FileIcon from '@/components/FileIcon.vue'
-import type { ShareUser } from '@/services/files'
+import { isAxiosError } from 'axios'
+import { getFileShares, revokeFileShare, shareFile, type ShareUser } from '@/services/files'
 import { MIN_USER_SEARCH_LENGTH, getSharedWithUsers, searchUsers } from '@/services/users'
 import { apiErrorMessage } from '@/utils/errors'
 import { fullName } from '@/utils/userNames'
@@ -10,10 +11,11 @@ import { fullName } from '@/utils/userNames'
  * Side panel, docked to the right edge of the screen, where a file's owner shares it with other
  * users. With an empty input it lists the people the owner already shares files with; typing
  * searches them by name or part of their email, and finds anyone else by their exact email.
+ * Each person listed can be given access to this file, or have it removed.
  */
 const props = defineProps<{
-  /** The file to share; null keeps the panel closed. */
-  file: { name: string; fileType: 'pdf' | 'word' | 'excel' } | null
+  /** The file to share (one of the user's own); null keeps the panel closed. */
+  file: { id: string; name: string; fileType: 'pdf' | 'word' | 'excel' } | null
 }>()
 
 const emit = defineEmits<{ close: [] }>()
@@ -34,6 +36,7 @@ watch(
     loadingRecipients.value = false
     recipientsRequested.value = false
     recipientsError.value = ''
+    resetFileShares()
     if (!file) return
     await nextTick()
     closeButton.value?.focus()
@@ -48,15 +51,16 @@ const recipientsError = ref('')
 /** Set once the list has been asked for since the panel opened, so focusing again does not refetch. */
 const recipientsRequested = ref(false)
 
-/** Fetches the list on the input's first focus (click or Tab) after the panel opens. */
+/**
+ * Fetches the list, and who this file is shared with, on the input's first focus (click or Tab)
+ * after the panel opens: nothing is listed before that, so nothing is needed sooner.
+ */
 function onInputFocus() {
-  if (recipientsRequested.value) return
+  if (recipientsRequested.value || !props.file) return
   recipientsRequested.value = true
   loadRecipients()
+  loadFileShares(props.file.id)
 }
-
-/** Ids of `recipients`, to tag them in search results. */
-const recipientIds = computed(() => new Set(recipients.value.map((user) => user.id)))
 
 /** Bumped on every load and when the panel switches file, so a late response is dropped. */
 let latestRecipientsLoad = 0
@@ -132,6 +136,107 @@ async function runSearch(text: string) {
   }
 }
 
+/* ---------- This file's shares ---------- */
+
+/** Ids of the users this file is shared with; null until loaded (no buttons are shown before). */
+const sharedUserIds = ref<Set<string> | null>(null)
+const fileSharesError = ref('')
+/** Users whose share or removal is in progress, so their button is disabled meanwhile. */
+const pendingUserIds = ref(new Set<string>())
+/** The last share or removal that failed, naming the user. */
+const actionError = ref('')
+
+/** Bumped when the panel switches file, so late responses for the previous file are dropped. */
+let fileGeneration = 0
+
+function resetFileShares() {
+  fileGeneration++
+  sharedUserIds.value = null
+  fileSharesError.value = ''
+  pendingUserIds.value = new Set()
+  actionError.value = ''
+}
+
+async function loadFileShares(fileId: string) {
+  const generation = fileGeneration
+  try {
+    const shares = await getFileShares(fileId)
+    if (generation === fileGeneration) sharedUserIds.value = new Set(shares.map((share) => share.user.id))
+  } catch (e) {
+    if (generation === fileGeneration) {
+      fileSharesError.value = `Could not load who "${props.file?.name}" is shared with: ${apiErrorMessage(e)}`
+    }
+  }
+}
+
+function setPending(userId: string, pending: boolean) {
+  const next = new Set(pendingUserIds.value)
+  if (pending) next.add(userId)
+  else next.delete(userId)
+  pendingUserIds.value = next
+}
+
+function setShared(userId: string, shared: boolean) {
+  const next = new Set(sharedUserIds.value)
+  if (shared) next.add(userId)
+  else next.delete(userId)
+  sharedUserIds.value = next
+}
+
+/** Gives the user access to the file; they then show in the list of people shared with. */
+async function share(user: ShareUser) {
+  const file = props.file
+  if (!file || pendingUserIds.value.has(user.id)) return
+  const generation = fileGeneration
+  actionError.value = ''
+  setPending(user.id, true)
+  try {
+    await shareFile(file.id, user.email)
+  } catch (e) {
+    // 409: already shared (e.g. from another tab), which is the state asked for.
+    if (!(isAxiosError(e) && e.response?.status === 409)) {
+      if (generation === fileGeneration) {
+        actionError.value = `Could not share "${file.name}" with ${fullName(user)}: ${apiErrorMessage(e)}`
+        setPending(user.id, false)
+      }
+      return
+    }
+  }
+  if (generation !== fileGeneration) return
+  setShared(user.id, true)
+  if (!recipients.value.some((recipient) => recipient.id === user.id)) {
+    recipients.value = [user, ...recipients.value]
+  }
+  setPending(user.id, false)
+}
+
+/**
+ * Removes the user's access to the file. They stay listed until the panel reopens, so a removal
+ * made by mistake can be undone with Share File.
+ */
+async function removeShare(user: ShareUser) {
+  const file = props.file
+  if (!file || pendingUserIds.value.has(user.id)) return
+  const generation = fileGeneration
+  actionError.value = ''
+  setPending(user.id, true)
+  try {
+    await revokeFileShare(file.id, user.id)
+  } catch (e) {
+    // 404: no share left (e.g. removed from another tab), which is the state asked for.
+    if (!(isAxiosError(e) && e.response?.status === 404)) {
+      if (generation === fileGeneration) {
+        actionError.value = `Could not remove ${fullName(user)}'s access to "${file.name}": ${apiErrorMessage(e)}`
+        setPending(user.id, false)
+      }
+      return
+    }
+  }
+  if (generation !== fileGeneration) return
+  setShared(user.id, false)
+  setPending(user.id, false)
+}
+
 /** Escape closes the panel, like the app's dialogs. */
 function onKeydown(event: KeyboardEvent) {
   if (event.key === 'Escape' && props.file) emit('close')
@@ -189,6 +294,8 @@ onBeforeUnmount(() => {
 
         <p v-if="recipientsError" class="error" role="alert">{{ recipientsError }}</p>
         <p v-if="searchError" class="error" role="alert">{{ searchError }}</p>
+        <p v-if="fileSharesError" class="error" role="alert">{{ fileSharesError }}</p>
+        <p v-if="actionError" class="error" role="alert">{{ actionError }}</p>
 
         <template v-if="!trimmedQuery">
           <p v-if="loadingRecipients" class="hint" role="status">Loading…</p>
@@ -216,7 +323,28 @@ onBeforeUnmount(() => {
               <span class="user-name" :title="fullName(user)">{{ fullName(user) }}</span>
               <span class="user-email" :title="user.email">{{ user.email }}</span>
             </span>
-            <span v-if="trimmedQuery && recipientIds.has(user.id)" class="tag">Shared before</span>
+            <template v-if="sharedUserIds">
+              <button
+                v-if="sharedUserIds.has(user.id)"
+                type="button"
+                class="share-action remove"
+                :disabled="pendingUserIds.has(user.id)"
+                :aria-label="`Remove ${fullName(user)}'s access to ${file.name}`"
+                @click="removeShare(user)"
+              >
+                {{ pendingUserIds.has(user.id) ? 'Removing…' : 'Remove Share' }}
+              </button>
+              <button
+                v-else
+                type="button"
+                class="share-action"
+                :disabled="pendingUserIds.has(user.id)"
+                :aria-label="`Share ${file.name} with ${fullName(user)}`"
+                @click="share(user)"
+              >
+                {{ pendingUserIds.has(user.id) ? 'Sharing…' : 'Share File' }}
+              </button>
+            </template>
           </li>
         </ul>
       </div>
@@ -409,15 +537,51 @@ h2 {
   white-space: nowrap;
 }
 
-.tag {
+/* A compact version of the app's red `.btn`, sized to sit beside a name in the narrow panel. */
+.share-action {
   flex-shrink: 0;
   margin-left: auto;
-  padding: 0.1rem 0.5rem;
-  font-size: 0.75rem;
-  color: var(--color-sidebar-hover-text);
-  background: var(--color-sidebar-hover);
-  border-radius: 999px;
+  height: 2rem;
+  padding: 0 0.75rem;
+  font: inherit;
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: var(--color-button-primary-text);
+  background: var(--color-button-primary);
+  border: 1px solid var(--color-button-primary);
+  border-radius: 6px;
+  cursor: pointer;
   white-space: nowrap;
+  transition:
+    background-color 0.15s,
+    box-shadow 0.15s;
+}
+
+/* Removing access is secondary: outlined in the danger colour rather than filled. */
+.share-action.remove {
+  color: var(--color-danger);
+  background: transparent;
+  border-color: var(--color-danger);
+}
+
+@media (hover: hover) {
+  .share-action:hover:not(:disabled) {
+    background: var(--color-button-primary-hover);
+  }
+
+  .share-action.remove:hover:not(:disabled) {
+    background: var(--color-sidebar-hover);
+  }
+}
+
+.share-action:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 3px var(--color-button-primary-ring);
+}
+
+.share-action:disabled {
+  cursor: default;
+  opacity: 0.6;
 }
 
 .user-name {
