@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import '@syncfusion/ej2-material3-theme/styles/treegrid/index.css'
 import '@syncfusion/ej2-material3-theme/styles/multi-select/index.css'
-import { computed, onMounted, provide, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, provide, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import {
   TreeGridComponent as EjsTreegrid,
@@ -16,6 +16,8 @@ import {
 import { Internationalization } from '@syncfusion/ej2-base'
 import { getRecentFiles, type RecentFile, type RecentFilesFilters } from '@/services/files'
 import { apiErrorMessage } from '@/utils/errors'
+import { getEcho } from '@/utils/echo'
+import { useAuthStore } from '@/stores/auth'
 import { extensionOf } from '@/utils/fileNames'
 import { fullName } from '@/utils/userNames'
 import FileIcon from '@/components/FileIcon.vue'
@@ -177,9 +179,13 @@ const isFiltered = computed(() => formats.value.length > 0 || !myFiles.value || 
  */
 let latestRequest = 0
 
-async function loadFiles() {
+/**
+ * @param quiet Keep the current rows on screen (no "Loading…") while reloading, for updates the
+ * user did not ask for, such as a file being shared with them.
+ */
+async function loadFiles({ quiet = false }: { quiet?: boolean } = {}) {
   const request = ++latestRequest
-  error.value = ''
+  if (!quiet) error.value = ''
 
   if (noOwnershipChosen.value) {
     rows.value = []
@@ -187,10 +193,13 @@ async function loadFiles() {
     return
   }
 
-  loading.value = true
+  if (!quiet) loading.value = true
   try {
     const files = await getRecentFiles({ formats: formats.value, ownership: ownership.value })
-    if (request === latestRequest) rows.value = files.map(toRow)
+    if (request === latestRequest) {
+      rows.value = files.map(toRow)
+      error.value = ''
+    }
   } catch (e) {
     if (request === latestRequest) {
       rows.value = []
@@ -203,9 +212,39 @@ async function loadFiles() {
 
 // Every filter change asks the API again. The dropdown reports its value when its popup closes,
 // so ticking several formats in one go is one fetch.
-watch([formats, myFiles, sharedWithMe], loadFiles, { deep: true })
+watch([formats, myFiles, sharedWithMe], () => loadFiles(), { deep: true })
 
-onMounted(loadFiles)
+onMounted(() => loadFiles())
+
+/* ---------- Live updates ---------- */
+
+/**
+ * Broadcast by the API on `private-users.{id}` when a file's owner shares it with this user or
+ * removes their access. Its payload (`{ file_id, action }`) is not needed: the list is reloaded.
+ */
+const SHARE_EVENT = '.file.share'
+const auth = useAuthStore()
+/** The private channel listened on while this page is open; the uploads store keeps it subscribed. */
+let shareChannel: string | null = null
+
+/** Reloads the list in place, so a newly shared file appears and an unshared one disappears. */
+function onShareChanged() {
+  loadFiles({ quiet: true })
+}
+
+// Only while this page is open: other pages have no recent-files list to update.
+onMounted(() => {
+  const echo = getEcho()
+  if (!echo || !auth.userId) return
+  shareChannel = `users.${auth.userId}`
+  echo.private(shareChannel).listen(SHARE_EVENT, onShareChanged)
+})
+
+onBeforeUnmount(() => {
+  // Stops only this page's listener; leaving the channel would also cut off upload results.
+  if (shareChannel) getEcho()?.private(shareChannel).stopListening(SHARE_EVENT, onShareChanged)
+  shareChannel = null
+})
 </script>
 
 <template>
