@@ -105,8 +105,22 @@ export async function getSharedFiles(): Promise<SharedFile[]> {
 }
 
 /**
- * A file the current user recently opened: one of their own, or one still shared with them.
- * The viewers open it by its ID.
+ * The latest thing the current user did with a recent file: opened it, shared it or removed
+ * someone's access (their own file), or had it shared with them (`user` is then the owner).
+ */
+export type FileActivity = {
+  type: 'opened' | 'shared' | 'unshared'
+  /** ISO 8601. */
+  at: string
+  /** Who acted: the current user, or for a file shared with them, its owner. */
+  user: ShareUser
+  /** Who the file was shared with, or whose access was removed; null when it was opened. */
+  shared_with: ShareUser | null
+}
+
+/**
+ * A file the current user recently acted on (opened, shared, or had shared with them): one of
+ * their own, or one still shared with them. The viewers open it by its ID.
  */
 export type RecentFile = Omit<SharedFile, 'shared_at'> & {
   /**
@@ -114,8 +128,9 @@ export type RecentFile = Omit<SharedFile, 'shared_at'> & {
    * exposed, so its absence also marks a file shared with you.
    */
   folder_id?: string | null
-  /** ISO 8601; the last time the user opened the file. */
+  /** ISO 8601; when {@link last_activity} happened. */
   last_accessed_at: string
+  last_activity: FileActivity | null
 }
 
 /** Filters for {@link getRecentFiles}; every one is optional. */
@@ -124,14 +139,14 @@ export type RecentFilesFilters = {
   formats?: string[]
   /** Only your own files, or only files shared with you; both when omitted. */
   ownership?: 'own' | 'shared'
-  /** By your last access to each file; newest first (`desc`) when omitted. */
+  /** By your latest action on each file; newest first (`desc`) when omitted. */
   order?: 'asc' | 'desc'
   /** How many to list (1–50); the API lists 20 when omitted. */
   limit?: number
 }
 
 /**
- * Files the user recently opened, ordered by when they last opened them.
+ * Files the user recently acted on (opened, shared, or had shared with them), ordered by when.
  * Rejects with 422 for an invalid filter.
  */
 export async function getRecentFiles(filters: RecentFilesFilters = {}): Promise<RecentFile[]> {
