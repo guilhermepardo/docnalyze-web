@@ -1,4 +1,4 @@
-import { computed, ref, watch } from 'vue'
+import { ref, watch } from 'vue'
 import { defineStore } from 'pinia'
 import type { StoredFile } from '@/services/folders'
 import { useAuthStore } from '@/stores/auth'
@@ -38,18 +38,6 @@ type UploadResultEvent = {
 }
 
 const STALLED_AFTER_MS = 60_000
-
-/** The user ID in a JWT (its `sub` claim), or null when it cannot be read. */
-function userIdFromToken(token: string): string | null {
-  try {
-    const payload = token.split('.')[1] ?? ''
-    const json = atob(payload.replace(/-/g, '+').replace(/_/g, '/'))
-    const sub = (JSON.parse(json) as { sub?: unknown }).sub
-    return typeof sub === 'string' ? sub : null
-  } catch {
-    return null
-  }
-}
 
 /**
  * The status of the files the user uploaded in this tab. Results come from the API over WebSocket: the
@@ -136,9 +124,8 @@ export const useUploadsStore = defineStore('uploads', () => {
    */
   function start() {
     const auth = useAuthStore()
-    const userId = computed(() => (auth.token ? userIdFromToken(auth.token) : null))
     watch(
-      userId,
+      () => auth.userId,
       (id, previous) => {
         if (previous) {
           unsubscribe()

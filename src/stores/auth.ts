@@ -3,9 +3,23 @@ import { defineStore } from 'pinia'
 import * as authApi from '@/services/auth'
 import { tokenStorage } from '@/utils/http'
 
+/** The user ID in a JWT (its `sub` claim), or null when it cannot be read. */
+function userIdFromToken(token: string): string | null {
+  try {
+    const payload = token.split('.')[1] ?? ''
+    const json = atob(payload.replace(/-/g, '+').replace(/_/g, '/'))
+    const sub = (JSON.parse(json) as { sub?: unknown }).sub
+    return typeof sub === 'string' ? sub : null
+  } catch {
+    return null
+  }
+}
+
 export const useAuthStore = defineStore('auth', () => {
   const token = ref(tokenStorage.get())
   const isAuthenticated = computed(() => token.value !== null)
+  /** The signed-in user's ID, read from the token (e.g. for their private channel `users.{id}`). */
+  const userId = computed(() => (token.value ? userIdFromToken(token.value) : null))
 
   function setToken(value: string | null) {
     token.value = value
@@ -36,5 +50,5 @@ export const useAuthStore = defineStore('auth', () => {
     setToken(null)
   }
 
-  return { token, isAuthenticated, setToken, signIn, signInWithGoogle, signUp, signOut }
+  return { token, isAuthenticated, userId, setToken, signIn, signInWithGoogle, signUp, signOut }
 })

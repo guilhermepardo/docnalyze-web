@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import '@syncfusion/ej2-material3-theme/styles/treegrid/index.css'
 import '@syncfusion/ej2-material3-theme/styles/multi-select/index.css'
-import { computed, onMounted, provide, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, provide, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import {
   TreeGridComponent as EjsTreegrid,
@@ -13,8 +13,11 @@ import {
   MultiSelectComponent as EjsMultiselect,
   CheckBoxSelection,
 } from '@syncfusion/ej2-vue-dropdowns'
+import { Internationalization } from '@syncfusion/ej2-base'
 import { getRecentFiles, type RecentFile, type RecentFilesFilters } from '@/services/files'
 import { apiErrorMessage } from '@/utils/errors'
+import { getEcho } from '@/utils/echo'
+import { useAuthStore } from '@/stores/auth'
 import { extensionOf } from '@/utils/fileNames'
 import { fullName } from '@/utils/userNames'
 import FileIcon from '@/components/FileIcon.vue'
@@ -29,14 +32,17 @@ provide('multiselect', [CheckBoxSelection])
 /** Which icon a file shows and which page opens it. */
 type FileType = 'pdf' | 'word' | 'excel'
 
-/** One grid row: a file the user recently opened. */
+/** One grid row: a file the user recently acted on. */
 type RecentRow = {
   id: string
   name: string
   fileType: FileType
   /** "You" for the user's own files, otherwise the owner's name. */
   owner: string
-  lastOpenedAt: Date
+  /** When the user last opened, shared or unshared the file, or was given it. */
+  lastActivityAt: Date
+  /** What that was, e.g. "Opened", "You shared it with Bob Smith", "Shared with you by Jane Doe". */
+  lastActivity: string
 }
 
 const FILE_TYPES: Record<string, FileType> = {
@@ -64,14 +70,29 @@ function fileTypeOf(file: RecentFile): FileType {
   return FILE_TYPES[extension?.toLowerCase() ?? ''] ?? 'pdf'
 }
 
+/** Describes the latest action from the user's side: they only see their own actions and shares made with them. */
+function describeActivity(file: RecentFile, isOwn: boolean): string {
+  const activity = file.last_activity
+  if (!activity || activity.type === 'opened') return 'Opened'
+  if (activity.type === 'unshared') {
+    return activity.shared_with
+      ? `You removed ${fullName(activity.shared_with)}'s access`
+      : 'You removed access'
+  }
+  if (isOwn) return activity.shared_with ? `You shared it with ${fullName(activity.shared_with)}` : 'You shared it'
+  return `Shared with you by ${fullName(activity.user)}`
+}
+
 function toRow(file: RecentFile): RecentRow {
+  // The API only sends `folder_id` for the user's own files.
+  const isOwn = 'folder_id' in file
   return {
     id: file.id,
     name: file.original_filename,
     fileType: fileTypeOf(file),
-    // The API only sends `folder_id` for the user's own files.
-    owner: 'folder_id' in file ? 'You' : fullName(file.owner),
-    lastOpenedAt: new Date(file.last_accessed_at),
+    owner: isOwn ? 'You' : fullName(file.owner),
+    lastActivityAt: new Date(file.last_activity?.at ?? file.last_accessed_at),
+    lastActivity: describeActivity(file, isOwn),
   }
 }
 
@@ -81,6 +102,12 @@ const error = ref('')
 
 /** Same format as the Document Manager's dates. */
 const dateFormat = { type: 'dateTime', format: 'dd/MM/yyyy HH:mm' }
+const intl = new Internationalization()
+
+/** For the Last activity column's template, which shows the date above what happened. */
+function formatDateTime(date: Date): string {
+  return intl.formatDate(date, { format: dateFormat.format })
+}
 
 /* ---------- View file ---------- */
 
@@ -152,9 +179,13 @@ const isFiltered = computed(() => formats.value.length > 0 || !myFiles.value || 
  */
 let latestRequest = 0
 
-async function loadFiles() {
+/**
+ * @param quiet Keep the current rows on screen (no "Loading…") while reloading, for updates the
+ * user did not ask for, such as a file being shared with them.
+ */
+async function loadFiles({ quiet = false }: { quiet?: boolean } = {}) {
   const request = ++latestRequest
-  error.value = ''
+  if (!quiet) error.value = ''
 
   if (noOwnershipChosen.value) {
     rows.value = []
@@ -162,10 +193,13 @@ async function loadFiles() {
     return
   }
 
-  loading.value = true
+  if (!quiet) loading.value = true
   try {
     const files = await getRecentFiles({ formats: formats.value, ownership: ownership.value })
-    if (request === latestRequest) rows.value = files.map(toRow)
+    if (request === latestRequest) {
+      rows.value = files.map(toRow)
+      error.value = ''
+    }
   } catch (e) {
     if (request === latestRequest) {
       rows.value = []
@@ -178,9 +212,39 @@ async function loadFiles() {
 
 // Every filter change asks the API again. The dropdown reports its value when its popup closes,
 // so ticking several formats in one go is one fetch.
-watch([formats, myFiles, sharedWithMe], loadFiles, { deep: true })
+watch([formats, myFiles, sharedWithMe], () => loadFiles(), { deep: true })
 
-onMounted(loadFiles)
+onMounted(() => loadFiles())
+
+/* ---------- Live updates ---------- */
+
+/**
+ * Broadcast by the API on `private-users.{id}` when a file's owner shares it with this user or
+ * removes their access. Its payload (`{ file_id, action }`) is not needed: the list is reloaded.
+ */
+const SHARE_EVENT = '.file.share'
+const auth = useAuthStore()
+/** The private channel listened on while this page is open; the uploads store keeps it subscribed. */
+let shareChannel: string | null = null
+
+/** Reloads the list in place, so a newly shared file appears and an unshared one disappears. */
+function onShareChanged() {
+  loadFiles({ quiet: true })
+}
+
+// Only while this page is open: other pages have no recent-files list to update.
+onMounted(() => {
+  const echo = getEcho()
+  if (!echo || !auth.userId) return
+  shareChannel = `users.${auth.userId}`
+  echo.private(shareChannel).listen(SHARE_EVENT, onShareChanged)
+})
+
+onBeforeUnmount(() => {
+  // Stops only this page's listener; leaving the channel would also cut off upload results.
+  if (shareChannel) getEcho()?.private(shareChannel).stopListening(SHARE_EVENT, onShareChanged)
+  shareChannel = null
+})
 </script>
 
 <template>
@@ -220,9 +284,9 @@ onMounted(loadFiles)
       <p v-if="noOwnershipChosen" class="empty">
         Tick "My Files", "Shared with me", or both to see files.
       </p>
-      <p v-else-if="isFiltered" class="empty">No recently opened files match these filters.</p>
+      <p v-else-if="isFiltered" class="empty">No recent files match these filters.</p>
       <p v-else class="empty">
-        You have not opened any files yet. Files you open in Documents show up here.
+        No recent files yet. Files you open or share, and files shared with you, show up here.
       </p>
     </template>
     <ejs-treegrid
@@ -241,11 +305,11 @@ onMounted(loadFiles)
         <e-column field="name" header-text="Name" width="50%" template="nameTemplate"></e-column>
         <e-column field="owner" header-text="Owner" width="20%" template="ownerTemplate"></e-column>
         <e-column
-          field="lastOpenedAt"
-          header-text="Last opened"
+          field="lastActivityAt"
+          header-text="Last activity"
           type="dateTime"
-          :format="dateFormat"
           width="30%"
+          template="lastActivityTemplate"
         ></e-column>
       </e-columns>
       <!-- The name is a button, so files open from the keyboard too (Enter / Space), not only by double-click. -->
@@ -254,6 +318,13 @@ onMounted(loadFiles)
           <FileIcon class="file-icon" :type="data.fileType" />
           <span class="item-name-text">{{ data.name }}</span>
         </button>
+      </template>
+      <!-- Same look as the Documents page's Last activity column: the date, then what happened. -->
+      <template #lastActivityTemplate="{ data }">
+        <span class="last-activity" :title="data.lastActivity">
+          <span>{{ formatDateTime(data.lastActivityAt) }}</span>
+          <span class="last-activity-detail">{{ data.lastActivity }}</span>
+        </span>
       </template>
       <template #ownerTemplate="{ data }">
         <span class="owner" :class="{ shared: data.owner !== 'You' }" :title="data.owner">{{
@@ -406,6 +477,24 @@ onMounted(loadFiles)
 
 .owner {
   display: block;
+}
+
+/* The date, then what happened in the muted tone: same as the Documents page's Last activity column. */
+.last-activity {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.last-activity-detail {
+  margin-left: 0.5rem;
+  color: #6b6b6b;
+}
+
+.recent-files :deep(.e-treegrid td.e-active .last-activity-detail) {
+  color: var(--color-row-selected-text);
+  opacity: 0.85;
 }
 
 /* Files shared by someone else: the owner's name in the muted tone. */
