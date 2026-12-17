@@ -32,6 +32,7 @@
 
   --color-heading: var(--vt-c-text-light-1);
   --color-text: var(--vt-c-text-light-1);
+  --color-text-muted: #6b6b6b;
 
   /* Brand accent and form-field tokens (Docusign-inspired direction) */
   --color-accent: #4f3cf0;
@@ -96,6 +97,7 @@
 
   --color-heading: #f5f2ef;
   --color-text: #c9c4bf;
+  --color-text-muted: #a39b94;
 
   --color-accent: #8f82ff;
   --color-accent-ring: rgba(143, 130, 255, 0.35);

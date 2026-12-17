@@ -9,6 +9,13 @@ type ChannelAuthorization = { auth: string; channel_data?: string }
 
 let echo: ReverbEcho | null = null
 
+/** Names this tab's connection on API requests, so the API can leave it out when it broadcasts their changes. */
+http.interceptors.request.use((config) => {
+  const socketId = echo?.socketId()
+  if (socketId) config.headers.set('X-Socket-ID', socketId)
+  return config
+})
+
 /**
  * The WebSocket connection to the API's Reverb server, opened on first use.
  * Null when the app is not configured for it (no `VITE_REVERB_APP_KEY`): uploads then never leave "Processing".
