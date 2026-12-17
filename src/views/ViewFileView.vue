@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import '@syncfusion/ej2-material3-theme/styles/pdfviewer/index.css'
-import { computed, provide, ref } from 'vue'
+import { computed, onBeforeUnmount, provide, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import {
   PdfViewerComponent as EjsPdfviewer,
@@ -16,8 +16,10 @@ import {
   Annotation,
   FormFields,
   FormDesigner,
-  PageOrganizer,
+  ContextMenuItem,
 } from '@syncfusion/ej2-vue-pdfviewer'
+import FileComments from '@/components/FileComments.vue'
+import { useFileComments } from '@/composables/useFileComments'
 import { tokenStorage } from '@/utils/http'
 
 provide('PdfViewer', [
@@ -33,7 +35,6 @@ provide('PdfViewer', [
   Annotation,
   FormFields,
   FormDesigner,
-  PageOrganizer,
 ])
 
 const route = useRoute()
@@ -57,9 +58,134 @@ const ajaxRequestSettings = {
   withCredentials: false,
 }
 
+/**
+ * Left out: opening another file (its annotations would be saved to this one), reordering pages (saved
+ * annotations are placed by page number), undo (it would not reach the saved annotations) and the
+ * viewer's own comments, which the panel beside it replaces.
+ */
+const toolbarSettings = {
+  showTooltip: true,
+  toolbarItems: [
+    'PageNavigationTool',
+    'MagnificationTool',
+    'PanTool',
+    'SelectionTool',
+    'SearchOption',
+    'PrintOption',
+    'DownloadOption',
+    'AnnotationEditTool',
+    'FormDesignerEditTool',
+    'SubmitForm',
+  ],
+  /** Only the kinds of annotation the app saves. */
+  annotationToolbarItems: [
+    'HighlightTool',
+    'UnderlineTool',
+    'StrikethroughTool',
+    'FreeTextAnnotationTool',
+    'ColorEditTool',
+    'OpacityEditTool',
+    'FontFamilyAnnotationTool',
+    'FontSizeAnnotationTool',
+    'FontColorAnnotationTool',
+    'FontAlignAnnotationTool',
+    'StrokeColorEditTool',
+    'ThicknessEditTool',
+    'AnnotationDeleteTool',
+  ],
+}
+const contextMenuSettings = {
+  contextMenuItems: [
+    ContextMenuItem.Copy,
+    ContextMenuItem.Highlight,
+    ContextMenuItem.Underline,
+    ContextMenuItem.Strikethrough,
+    ContextMenuItem.Delete,
+  ],
+}
+
 const error = ref('')
 
 const viewer = ref<InstanceType<typeof EjsPdfviewer> | null>(null)
+
+const {
+  comments,
+  drafts,
+  loading: loadingComments,
+  error: commentsError,
+  selectedId,
+  deletingId,
+  replyLists,
+  ...fileComments
+} = useFileComments(fileId.value, () => viewer.value?.ej2Instances)
+
+/* ---------- Comments width ---------- */
+
+/** The comments' share of the width they have with the viewer, in percent. */
+const MAX_COMMENTS_SHARE = 45
+/** Narrower than this, the comments' buttons and dates no longer fit. */
+const MIN_COMMENTS_WIDTH_PX = 260
+const DEFAULT_COMMENTS_SHARE = 30
+const KEYBOARD_STEP = 2
+/** localStorage key: the width is kept for every file, in this browser. */
+const COMMENTS_SHARE_KEY = 'docnalyze-comments-width'
+/** Refitting the viewer draws its pages again, so it waits for a pause in the resizing. */
+const REFIT_DELAY_MS = 150
+
+/** The share used last, or the default when there is none or it is not valid. Storage can throw in private mode. */
+function savedCommentsShare(): number {
+  try {
+    const share = Number(localStorage.getItem(COMMENTS_SHARE_KEY))
+    if (share > 0 && share <= MAX_COMMENTS_SHARE) return share
+  } catch {
+    // Storage blocked: use the default.
+  }
+  return DEFAULT_COMMENTS_SHARE
+}
+
+const content = ref<HTMLElement | null>(null)
+const commentsShare = ref(savedCommentsShare())
+/** Where the drag in progress started; null when there is none. */
+const drag = ref<{ x: number; share: number } | null>(null)
+
+const contentWidth = () => content.value?.clientWidth || 1
+
+function setCommentsShare(share: number) {
+  const min = (MIN_COMMENTS_WIDTH_PX / contentWidth()) * 100
+  commentsShare.value = Math.min(Math.max(share, min), MAX_COMMENTS_SHARE)
+}
+
+/** Captures the pointer, so the drag goes on over the viewer, which handles pointer events itself. */
+function startDrag(event: PointerEvent) {
+  if (event.button !== 0) return
+  const handle = event.currentTarget as HTMLElement
+  handle.setPointerCapture(event.pointerId)
+  // From the width shown: the share may be under the minimum in a window made smaller since.
+  const shown = handle.nextElementSibling?.getBoundingClientRect().width ?? 0
+  drag.value = { x: event.clientX, share: (shown / contentWidth()) * 100 }
+}
+
+function onDrag(event: PointerEvent) {
+  if (!drag.value) return
+  setCommentsShare(drag.value.share + ((drag.value.x - event.clientX) / contentWidth()) * 100)
+}
+
+let refitTimer: ReturnType<typeof setTimeout> | undefined
+
+/** Refits the viewer, which only follows the window's size by itself, and remembers the width. */
+watch(commentsShare, (share) => {
+  try {
+    localStorage.setItem(COMMENTS_SHARE_KEY, String(share))
+  } catch {
+    // Not saved; the width still applies until the page is left.
+  }
+  clearTimeout(refitTimer)
+  refitTimer = setTimeout(() => viewer.value?.ej2Instances.updateViewerContainer(), REFIT_DELAY_MS)
+})
+
+onBeforeUnmount(() => clearTimeout(refitTimer))
+
+/* ---------- Document ---------- */
 
 /**
  * The viewer loads the file's ID, never a URL: the API checks the user can open the file and hands the
@@ -94,18 +220,78 @@ function onAjaxRequestFailed(args: { errorStatusCode?: number; errorMessage?: st
       <h1 :title="fileName">{{ fileName }}</h1>
     </div>
     <p v-if="error" class="error" role="alert">{{ error }}</p>
-    <ejs-pdfviewer
-      id="pdf-viewer"
-      ref="viewer"
-      class="viewer"
-      :service-url="serviceUrl"
-      :ajax-request-settings="ajaxRequestSettings"
-      :download-file-name="fileName"
-      height="100%"
-      @created="onViewerCreated"
-      @document-load-failed="onDocumentLoadFailed"
-      @ajax-request-failed="onAjaxRequestFailed"
-    />
+    <div ref="content" class="content" :class="{ resizing: drag }">
+      <ejs-pdfviewer
+        id="pdf-viewer"
+        ref="viewer"
+        class="viewer"
+        :service-url="serviceUrl"
+        :ajax-request-settings="ajaxRequestSettings"
+        :download-file-name="fileName"
+        :toolbar-settings="toolbarSettings"
+        :context-menu-settings="contextMenuSettings"
+        :enable-comment-panel="false"
+        :enable-page-organizer="false"
+        height="100%"
+        @created="onViewerCreated"
+        @document-load="fileComments.onDocumentLoad"
+        @document-load-failed="onDocumentLoadFailed"
+        @ajax-request-failed="onAjaxRequestFailed"
+        @annotation-add="fileComments.onAnnotationAdd"
+        @annotation-move="fileComments.onAnnotationChange"
+        @annotation-resize="fileComments.onAnnotationChange"
+        @annotation-properties-change="fileComments.onAnnotationChange"
+        @annotation-remove="fileComments.onAnnotationRemove"
+        @annotation-select="fileComments.onAnnotationSelect"
+        @page-click="fileComments.onPageClick"
+      />
+      <div
+        class="resize-handle"
+        role="separator"
+        tabindex="0"
+        aria-label="Comments width"
+        aria-orientation="vertical"
+        aria-valuemin="0"
+        :aria-valuemax="MAX_COMMENTS_SHARE"
+        :aria-valuenow="Math.round(commentsShare)"
+        :aria-valuetext="`${Math.round(commentsShare)}%`"
+        title="Drag to resize"
+        @pointerdown.prevent="startDrag"
+        @pointermove="onDrag"
+        @lostpointercapture="drag = null"
+        @keydown.left.prevent="setCommentsShare(commentsShare + KEYBOARD_STEP)"
+        @keydown.right.prevent="setCommentsShare(commentsShare - KEYBOARD_STEP)"
+      />
+      <FileComments
+        class="comments"
+        :style="{
+          '--comments-width': `${commentsShare}%`,
+          '--comments-min-width': `${MIN_COMMENTS_WIDTH_PX}px`,
+          '--comments-max-width': `${MAX_COMMENTS_SHARE}%`,
+        }"
+        :file-id="fileId"
+        :comments="comments"
+        :drafts="drafts"
+        :loading="loadingComments"
+        :error="commentsError"
+        :selected-id="selectedId"
+        :deleting-id="deletingId"
+        :reply-lists="replyLists"
+        :save-reply="fileComments.saveReply"
+        @add="fileComments.add"
+        @select="fileComments.select"
+        @update="fileComments.replace"
+        @save-draft="fileComments.saveDraft"
+        @discard-draft="fileComments.discardDraft"
+        @ask-delete="(commentId) => (deletingId = commentId)"
+        @cancel-delete="deletingId = null"
+        @confirm-delete="fileComments.confirmDelete"
+        @show-replies="fileComments.loadReplies"
+        @hide-replies="fileComments.hideReplies"
+        @start-reply="fileComments.startReply"
+        @end-reply="fileComments.endReply"
+      />
+    </div>
   </main>
 </template>
 
@@ -143,8 +329,77 @@ function onAjaxRequestFailed(args: { errorStatusCode?: number; errorMessage?: st
   margin-bottom: 1rem;
 }
 
-.viewer {
+.content {
+  display: flex;
   flex: 1;
   min-height: 0;
+}
+
+.viewer {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden; /* its pages are wider than it until it is refitted after a resize */
+}
+
+/* Fills the gap between the viewer and the comments, with a line in the middle. */
+.resize-handle {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  width: 1rem;
+  cursor: col-resize;
+  touch-action: none;
+}
+
+.resize-handle::before {
+  width: 4px;
+  height: 3rem;
+  content: '';
+  background: var(--color-border-hover);
+  border-radius: 2px;
+}
+
+.resize-handle:hover::before,
+.resizing .resize-handle::before {
+  background: var(--color-button-primary);
+}
+
+.resize-handle:focus-visible {
+  outline: none;
+}
+
+.resize-handle:focus-visible::before {
+  background: var(--color-button-primary);
+  box-shadow: 0 0 0 3px var(--color-button-primary-ring);
+}
+
+.resizing {
+  user-select: none;
+}
+
+.comments {
+  flex-shrink: 0;
+  width: max(var(--comments-width), var(--comments-min-width));
+  max-width: var(--comments-max-width);
+}
+
+@media (max-width: 900px) {
+  .content {
+    flex-direction: column;
+    gap: 1rem;
+  }
+
+  /* The comments are under the viewer, at its width. */
+  .resize-handle {
+    display: none;
+  }
+
+  .comments {
+    width: auto;
+    max-width: none;
+    max-height: 40%;
+  }
 }
 </style>
