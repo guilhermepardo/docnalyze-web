@@ -8,7 +8,6 @@ export type UploadedAsset = {
   asset_id: string
   public_id: string
   original_filename: string
-  /** Missing for `raw` uploads (Word and Excel files). */
   format?: string
   created_at: string
   /**
@@ -18,8 +17,8 @@ export type UploadedAsset = {
   upload_id: string
 }
 
-/** File extensions that can be uploaded: PDF, Word and spreadsheet documents. The API enforces the same list. */
-export const ALLOWED_FORMATS = ['pdf', 'doc', 'docx', 'xls', 'xlsx']
+/** File extensions that can be uploaded: only PDF. Word files uploaded before this limit can still be opened. */
+export const ALLOWED_FORMATS = ['pdf']
 
 /** Largest file accepted, in bytes. The API deletes larger uploads, so they are refused here first. */
 export const MAX_FILE_BYTES = 20 * 1024 * 1024
@@ -108,7 +107,7 @@ export function useFileUpload() {
       for (const file of files) {
         const extension = file.name.split('.').pop()?.toLowerCase() ?? ''
         if (!file.name.includes('.') || !ALLOWED_FORMATS.includes(extension)) {
-          errors.push(`"${file.name}": only ${ALLOWED_FORMATS.join(', ')} files can be uploaded.`)
+          errors.push(`"${file.name}": only PDF files can be uploaded.`)
           continue
         }
         if (file.size > MAX_FILE_BYTES) {

@@ -26,7 +26,7 @@ const NAV_ITEMS: NavItem[] = [
   {
     label: 'Documents',
     to: 'document-manager',
-    matches: ['document-manager', 'view-file', 'view-document', 'view-spreadsheet'],
+    matches: ['document-manager', 'view-file', 'view-document'],
     icon: 'M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z',
   },
   {

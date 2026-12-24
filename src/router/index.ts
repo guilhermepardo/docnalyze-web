@@ -54,16 +54,15 @@ const router = createRouter({
       meta: { requiresAuth: true },
     },
     {
-      path: '/documents/:fileId/spreadsheet',
-      name: 'view-spreadsheet',
-      component: () => import('../views/ViewSpreadsheetView.vue'),
-      meta: { requiresAuth: true },
-    },
-    {
       path: '/documents/:fileId/document',
       name: 'view-document',
       component: () => import('../views/ViewDocumentView.vue'),
       meta: { requiresAuth: true },
+    },
+    {
+      // The removed Excel viewer: links to it are emailed when Excel files are shared.
+      path: '/documents/:fileId/spreadsheet',
+      redirect: { name: 'recent-files', query: {} },
     },
   ],
 })

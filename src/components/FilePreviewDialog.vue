@@ -28,7 +28,7 @@ import { fileTypeOf, withoutExtension } from '@/utils/fileNames'
 
 /**
  * A read-only preview of one file in a modal: PDFs in the PDF viewer, Word documents in the document
- * editor. Spreadsheets cannot be previewed: the API has no spreadsheet service. The viewer is created
+ * editor. Excel files cannot be previewed. The viewer is created
  * each time the dialog opens and destroyed when it closes, so it always shows the current file.
  */
 const props = defineProps<{
@@ -78,7 +78,7 @@ function onOpen() {
   ready.value = true
   if (fileType.value === 'word') loadDocument()
   else if (fileType.value === 'excel') {
-    error.value = `"${props.name}" cannot be previewed: spreadsheets are not supported yet.`
+    error.value = `"${props.name}" cannot be previewed: Excel files are not supported.`
   }
 }
 

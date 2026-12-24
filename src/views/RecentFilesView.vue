@@ -29,7 +29,7 @@ provide('multiselect', [CheckBoxSelection])
 
 /* ---------- Rows ---------- */
 
-/** Which icon a file shows and which page opens it. */
+/** Which icon a file shows and which page opens it; Excel files cannot be opened. */
 type FileType = 'pdf' | 'word' | 'excel'
 
 /** One grid row: a file the user recently acted on. */
@@ -51,13 +51,6 @@ const FILE_TYPES: Record<string, FileType> = {
   docx: 'word',
   xls: 'excel',
   xlsx: 'excel',
-}
-
-/** The page each file type opens in. */
-const VIEW_ROUTES: Record<FileType, string> = {
-  pdf: 'view-file',
-  word: 'view-document',
-  excel: 'view-spreadsheet',
 }
 
 /**
@@ -113,10 +106,14 @@ function formatDateTime(date: Date): string {
 
 const router = useRouter()
 
-/** Opens a file in the page for its type; opening it again moves it to the top of this list. */
+/** Opens a file in the page for its type; opening it again moves it to the top of this list. Excel files cannot be opened. */
 function viewFile(row: RecentRow) {
+  if (row.fileType === 'excel') {
+    error.value = `"${row.name}" cannot be opened: Excel files are not supported.`
+    return
+  }
   router.push({
-    name: VIEW_ROUTES[row.fileType],
+    name: row.fileType === 'word' ? 'view-document' : 'view-file',
     params: { fileId: row.id },
     query: { name: row.name },
   })
@@ -145,7 +142,7 @@ function onContextMenuClick(args: { item: { id?: string } }) {
 
 /* ---------- Filters ---------- */
 
-/** The formats uploads allow (see `useFileUpload`); the API matches them against each file's format. */
+/** The formats stored files can have: uploads are PDF only now, but older Word and Excel files remain. The API matches them against each file's format. */
 const FORMAT_OPTIONS = [
   { value: 'pdf', text: 'PDF (.pdf)' },
   { value: 'doc', text: 'Word (.doc)' },

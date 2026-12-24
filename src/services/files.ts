@@ -16,7 +16,7 @@ export type UploadSignature = {
 /**
  * Asks the API for signed params that allow uploading one file directly to Cloudinary (valid for 10 minutes).
  * The signature only covers a new public ID, so it cannot replace any other file.
- * @param filename Name of the file to upload; its extension must be pdf, doc, docx, xls or xlsx (422 otherwise).
+ * @param filename Name of the file to upload; its extension must be one the API allows (422 otherwise).
  * @param folder Optional sub-folder (folder) to upload into; omitted from the request when not provided.
  */
 export async function getUploadSignature(

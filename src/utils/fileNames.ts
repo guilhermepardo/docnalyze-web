@@ -22,7 +22,7 @@ const FILE_TYPES: Record<string, FileType> = {
 /**
  * Cloudinary stores PDFs as images, with a `format` and no extension in the public ID, and Word /
  * Excel files as `raw`, with no `format` and the extension kept in the public ID. The file name is
- * the last resort. Unknown types count as PDF, the only other type uploads allow.
+ * the last resort. Unknown types count as PDF, the only type uploads allow.
  */
 export function fileTypeOf(file: {
   format: string | null
