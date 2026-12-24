@@ -75,7 +75,7 @@ function extensionOf(name: string | undefined): string | undefined {
 /**
  * Cloudinary stores PDFs as images, with a `format` and no extension in the public ID, and Word /
  * Excel files as `raw`, with no `format` and the extension kept in the public ID. The file name
- * is the last resort. Unknown types get the PDF icon, the only other type uploads allow.
+ * is the last resort. Unknown types get the PDF icon, the only type uploads allow.
  */
 /** File icons: a page in the type's colour with its label. */
 const FILE_ICONS: Record<FileType, { color: string; fold: string; label: string; fontSize: number }> = {
@@ -442,16 +442,17 @@ function onContextMenuClick(args: { item: { id?: string } }) {
 
 const router = useRouter()
 
-/** The page each file type opens in. */
-const VIEW_ROUTES: Record<FileType, string> = { pdf: 'view-file', word: 'view-document', excel: 'view-spreadsheet' }
-
-/** Opens a file in the page for its type: PDF viewer, Document Editor or Spreadsheet. */
+/** Opens a file in the page for its type: PDF viewer or Document Editor. Excel files cannot be opened. */
 function viewFile(row: DocumentRow) {
   if (row.id.startsWith('upload:')) {
     error.value = notReadyMessage(row)
     return
   }
-  const name = VIEW_ROUTES[row.fileType ?? 'pdf']
+  if (row.fileType === 'excel') {
+    error.value = `"${row.name}" cannot be opened: Excel files are not supported.`
+    return
+  }
+  const name = row.fileType === 'word' ? 'view-document' : 'view-file'
   router.push({ name, params: { fileId: row.id }, query: { name: row.name } })
 }
 

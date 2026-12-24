@@ -23,7 +23,7 @@ Build new UI so it looks and reads like the code already in `src/`. Before desig
 | Modals / confirmations | `DialogComponent` from `@syncfusion/ej2-vue-popups`: `:is-modal="true"`, `:show-close-icon="true"`, `:close-on-escape="true"`, buttons via `:buttons` (Cancel first, primary action last) |
 | Tree / table data | `TreeGridComponent`, templates via `template="nameTemplate"` + `<template #nameTemplate="{ data }">` |
 | Row actions | the grid's context menu: `contextMenuItems` with `target` classes (`.file-row`, `.folder-row`) set in `onRowDataBound` |
-| Document viewing | `ej2-vue-pdfviewer`, `ej2-vue-documenteditor`, `ej2-vue-spreadsheet` (one view each) |
+| Document viewing | `ej2-vue-pdfviewer`, `ej2-vue-documenteditor` (one view each) |
 
 When overriding Syncfusion styles, scope them under the view's root class with `:deep()`, e.g. `.document-manager :deep(.e-treegrid .e-rowcell)`. Add a comment saying why. If an override depends on Syncfusion internals, say to re-check it when upgrading.
 
